@@ -6,8 +6,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ricochet.env import MAX_MOVES, MOVE_COST, RicochetVecEnv
-from ricochet.game import DOWN, LEFT, OPPOSITE, RIGHT, UP, deltas, make_walls, slide
-from ricochet.puzzles import PuzzlePool, TwoRobotPool
+from ricochet.fast_solver import TOO_LONG, solve_many
+from ricochet.game import DOWN, LEFT, OPPOSITE, RIGHT, UP, deltas, make_game_boards, make_walls, slide
+from ricochet.puzzles import GamePool, PuzzlePool, TwoRobotPool
 from ricochet.solver import UNREACHABLE, slide_table, solve
 from ricochet.solver2 import grade
 
@@ -125,15 +126,15 @@ def test_look_ahead_agrees_with_solver():
     """Keeping every line must find exactly the shortest solution, and never cheat."""
     from ricochet.search import play_look_ahead
     pool = TwoRobotPool("validation", 500, min_per_level=20)
-    boards, robots, shortest = pool.sample(np.random.default_rng(7), 60)
-    used, _, routes = play_look_ahead(None, pool, boards, robots, 10 ** 6, np.random.default_rng(0))
+    boards, robots, target, shortest = pool.sample(np.random.default_rng(7), 60)
+    used, _, routes = play_look_ahead(None, pool, boards, robots, target, 10 ** 6, np.random.default_rng(0))
     assert (used == shortest).all()
     for b, r, route, length in zip(boards, robots, routes, used):  # replay each solution
         r = r.copy()
         for action in route:
             r[action // 4] = slide(pool.walls[b:b + 1], r[None], np.array([action // 4]), np.array([action % 4]), 8)[0]
         assert r[0] == pool.target[b] and len(route) == length
-    used, _, _ = play_look_ahead(None, pool, boards, robots, 3, np.random.default_rng(0))
+    used, _, _ = play_look_ahead(None, pool, boards, robots, target, 3, np.random.default_rng(0))
     assert ((used == 0) | (used >= shortest)).all()
 
 
@@ -190,6 +191,93 @@ def test_two_robot_env_with_perfect_player():
             assert not infos[i]["TimeLimit.truncated"] and infos[i]["episode"]["l"] == shortest[i]
             finished += 1
     assert finished > 500
+
+
+def replay(walls, robots, target, actions, n):
+    """Do these actions, played by the game's own rules, end with robot 0 on the target?"""
+    robots = robots.copy()
+    for action in actions:
+        robots[action // 4] = slide(walls[None], robots[None], np.array([action // 4]), np.array([action % 4]), n)[0]
+    return robots[0] == target
+
+
+def test_game_boards_follow_the_layout():
+    walls, corners = make_game_boards(np.random.default_rng(8), 3000)
+    for b in range(300):
+        for cell, d in np.argwhere(walls[b]):  # every wall has two sides
+            r, c = divmod(cell, 16)
+            edge = (d == UP and r == 0) or (d == DOWN and r == 15) or (d == LEFT and c == 0) or (d == RIGHT and c == 15)
+            assert edge or walls[b, cell + deltas(16)[d], OPPOSITE[d]]
+    r, c = np.divmod(corners, 16)
+    near = (abs(r[:, :, None] - r[:, None]) <= 1) & (abs(c[:, :, None] - c[:, None]) <= 1)
+    assert (near.sum((1, 2)) == 17).all()  # each corner is near itself only
+    assert (walls[np.arange(3000)[:, None], corners].sum(2) == 2).all()
+    # 64 edge sides, and two sides for each of 8 middle, 8 edge and 34 corner walls
+    assert (walls.sum((1, 2)) == 64 + 2 * (8 + 8 + 34)).all()
+
+
+def test_fast_solver_matches_every_two_robot_grade():
+    """Compare with the separate GPU solver, which works in a completely different way."""
+    rng = np.random.default_rng(10)
+    walls, target = make_walls(rng, 200), rng.integers(64, size=200)
+    both, alone = (g.cpu().numpy().astype(int) for g in grade(walls, target, 8))
+    board = np.repeat(np.arange(200), 100)
+    robots = np.stack([rng.choice(64, 2, replace=False) for _ in board])
+    for grades, movers in ((both, 2), (alone, 1)):
+        length, _, path = solve_many(walls, board, robots, target[board], 8, max_moves=30, movers=movers)
+        truth = grades[board, robots[:, 0], robots[:, 1]]
+        assert (length == np.where(truth > 30, TOO_LONG, truth)).all()
+        for i in rng.integers(len(board), size=500):
+            assert length[i] < 0 or replay(walls[board[i]], robots[i], target[board[i]], path[i, :length[i]], 8)
+
+
+def test_fast_solver_matches_independent_search():
+    """Three and four robots, against the plain breadth-first search."""
+    rng, lengths = np.random.default_rng(11), []
+    small, (big, corners) = make_walls(rng, 60, 6, corners=4, singles=2), make_game_boards(rng, 60)
+    for walls, n, robots, depth in ((small, 6, 3, 9), (small, 6, 4, 6), (big, 16, 3, 5), (big, 16, 4, 4)):
+        cells = np.stack([rng.choice(n * n, robots + 1, replace=False) for _ in range(60)])
+        target = corners[:, 0] if n == 16 else cells[:, -1]
+        length, _, path = solve_many(walls, np.arange(60), cells[:, :-1], target, n, max_moves=depth)
+        for b in range(60):
+            truth = solve(walls[b], cells[b, :-1], target[b], n, max_depth=depth)
+            assert length[b] == (TOO_LONG if truth is None else len(truth))
+            assert truth is None or replay(walls[b], cells[b, :-1], target[b], path[b, :length[b]], n)
+            lengths.append(length[b])
+    assert len(set(lengths)) > 7
+
+
+def test_game_pool_grades():
+    """Positions taken from along a solution must have exactly the claimed length."""
+    pool = GamePool("train", 3000, 4, min_per_level=20)
+    levels = np.random.default_rng(12).integers(1, pool.max_level + 1, size=3000)
+    board, robots, target, shortest = pool.sample_levels(np.random.default_rng(13), levels)
+    assert (solve_many(pool.walls, board, robots, target, 16)[0] == shortest).all() and (shortest == levels).all()
+    assert (np.sort(robots, 1)[:, 1:] != np.sort(robots, 1)[:, :-1]).all()
+
+
+def test_network_landing_cells_match_slide():
+    import torch
+
+    from ricochet.env import make_obs
+    from ricochet.model import landing_cells
+    pool = GamePool("validation", 2000, 4)
+    board, robots, target, _ = pool.sample(np.random.default_rng(14), 2000)
+    obs = torch.as_tensor(make_obs(pool.walls[board], robots, target, 16))
+    end = landing_cells(obs[:, :4] > 0, obs[:, 4:8].sum(1) > 0).numpy()
+    for robot in range(4):
+        for d in range(4):
+            got = slide(pool.walls[board], robots, np.full(2000, robot), np.full(2000, d), 16)
+            assert (got == end[np.arange(2000), robots[:, robot], d]).all()
+
+
+def test_four_robot_look_ahead_agrees_with_solver():
+    from ricochet.search import play_look_ahead
+    pool = GamePool("validation", 3000, 4, min_per_level=20)
+    board, robots, target, shortest = pool.sample_levels(np.random.default_rng(15), np.repeat([1, 2, 3, 4], 5))
+    used, _, routes = play_look_ahead(None, pool, board, robots, target, 10 ** 6, np.random.default_rng(0))
+    assert (used == shortest).all()
+    assert all(replay(pool.walls[b], r, t, route, 16) for b, r, t, route in zip(board, robots, target, routes))
 
 
 if __name__ == "__main__":

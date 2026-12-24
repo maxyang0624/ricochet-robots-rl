@@ -1,18 +1,25 @@
 """Pools of puzzles, each graded by its shortest solution.
 
-Both pools share one interface: sample() and sample_levels() return
-(board numbers, robot cells [puzzle, robot], shortest solution lengths).
+All pools share one interface: sample() and sample_levels() return
+(board numbers, robot cells [puzzle, robot], target cells, shortest solution lengths).
 """
+import hashlib
+import os
+from pathlib import Path
+
 import numpy as np
 
-from .game import make_walls
+from .fast_solver import solve_many
+from .game import make_game_boards, make_walls, slide
 from .solver import UNREACHABLE, distances, slide_table
 
 # Separate random seeds keep training boards apart from the ones used for scoring.
 SEEDS = {"train": 1, "validation": 2, "test": 3}
 
 
-def make_pool(split, boards, robots):
+def make_pool(split, boards, robots, size=8):
+    if size == 16:
+        return GamePool(split, boards, robots)
     return {1: PuzzlePool, 2: TwoRobotPool}[robots](split, boards)
 
 
@@ -47,7 +54,7 @@ class PuzzlePool:
     def sample(self, rng, count):
         """Puzzles as they naturally occur."""
         rows = self.all_starts[rng.integers(len(self.all_starts), size=count)]
-        return rows[:, 0], rows[:, 1:2], self.dist[rows[:, 0], rows[:, 1]]
+        return rows[:, 0], rows[:, 1:2], self.target[rows[:, 0]], self.dist[rows[:, 0], rows[:, 1]]
 
     def sample_levels(self, rng, levels):
         """One random puzzle for each requested shortest-solution length."""
@@ -56,7 +63,7 @@ class PuzzlePool:
             where = levels == k
             pool = self.by_level[k]
             rows[where] = pool[rng.integers(len(pool), size=where.sum())]
-        return rows[:, 0], rows[:, 1:2], np.asarray(levels)
+        return rows[:, 0], rows[:, 1:2], self.target[rows[:, 0]], np.asarray(levels)
 
 
 class TwoRobotPool:
@@ -110,10 +117,9 @@ class TwoRobotPool:
             self.by_level[k] = found
         self.max_level = len(self.by_level)
 
-    @staticmethod
-    def _split(rows):
+    def _split(self, rows):
         rows = rows.astype(np.int64)
-        return rows[:, 0], rows[:, 1:3], rows[:, 3]
+        return rows[:, 0], rows[:, 1:3], self.target[rows[:, 0]], rows[:, 3]
 
     def sample(self, rng, count, needs_blocker=None):
         """Puzzles as they naturally occur. needs_blocker=True keeps only those that
@@ -126,6 +132,99 @@ class TwoRobotPool:
     def sample_levels(self, rng, levels):
         """One random puzzle for each requested shortest-solution length."""
         out = np.empty((len(levels), 5), dtype=np.int32)
+        for k in np.unique(levels):
+            where = levels == k
+            pool = self.by_level[k]
+            out[where] = pool[rng.integers(len(pool), size=where.sum())]
+        return self._split(out)
+
+
+class GamePool:
+    """The real board game's size and layout: 16x16, up to 4 robots, targets in corners.
+
+    One random puzzle per board, solved exactly by fast_solver. Puzzles that need more
+    than `longest` moves are left out; `kept` is the share that remains. For training,
+    every position along each solution is used as well: its distance is known for free.
+
+    Finished pools are saved in cache/, because big ones take minutes to make."""
+    n = 16
+
+    def __init__(self, split, boards, robots, min_per_level=300, longest=14):
+        self.robots = robots
+        here = Path(__file__).parent
+        code = b"".join((here / name).read_bytes() for name in ("game.py", "puzzles.py", "fast_solver.c"))
+        name = f"{split}_{boards}_{robots}_{longest}_{hashlib.sha1(code).hexdigest()[:10]}.npz"
+        saved = here.parent / "cache" / name
+        if not saved.exists():
+            walls, starts, steps = self._make(split, boards, robots, longest)
+            saved.parent.mkdir(exist_ok=True)
+            temporary = saved.with_suffix(f".{os.getpid()}")
+            with open(temporary, "wb") as file:
+                np.savez(file, walls=np.packbits(walls, axis=1), starts=starts, steps=steps)
+            temporary.rename(saved)
+        with np.load(saved) as data:
+            self.walls = np.unpackbits(data["walls"], axis=1).astype(bool)
+            self.natural, steps = data["starts"], data["steps"]
+        self.kept = len(self.natural) / boards
+        rows = np.concatenate([self.natural, steps])
+        self.by_level = {}
+        for k in range(1, longest + 1):
+            found = rows[rows[:, -2] == k]
+            if len(found) < min_per_level:
+                break
+            self.by_level[k] = found
+        self.max_level = len(self.by_level)
+
+    def _make(self, split, boards, robots, longest, chunk=50_000):
+        rng = np.random.default_rng(SEEDS[split])
+        block = np.array([119, 120, 135, 136])  # the closed 2x2 middle
+        all_walls = np.empty((boards, 256, 4), dtype=bool)
+        starts, steps = [], []  # rows of (board, robots..., target, shortest solution, 1 if a blocker has to move)
+        for first in range(0, boards, chunk):
+            count = min(chunk, boards - first)
+            walls, corners = make_game_boards(rng, count)
+            all_walls[first:first + count] = walls
+            board = np.arange(count)
+            target = corners[board, rng.integers(17, size=count)]
+            cells = rng.integers(256, size=(count, robots))
+            while True:  # redraw robots that share a cell, or sit on the target or in the middle
+                taken = np.sort(np.column_stack([cells, target]), 1)
+                bad = (taken[:, 1:] == taken[:, :-1]).any(1) | np.isin(cells, block).any(1)
+                if not bad.any():
+                    break
+                cells[bad] = rng.integers(256, size=(bad.sum(), robots))
+            length, _, path = solve_many(walls, board, cells, target, self.n, max_moves=longest)
+            alone = solve_many(walls, board, cells, target, self.n, max_moves=31, movers=1)[0]
+            good = np.flatnonzero(length > 0)
+            rows = np.column_stack([good + first, cells[good], target[good], length[good], alone[good] < 0])
+            starts.append(rows.astype(np.int32))
+            for move in range(longest):  # play every solution, which also proves that it works
+                robot, direction = np.divmod(path[good, move].astype(np.int64), 4)
+                rows[np.arange(len(rows)), 1 + robot] = slide(walls[good], rows[:, 1:1 + robots], robot, direction, self.n)
+                rows[:, -2] -= 1
+                home = rows[:, 1] == rows[:, -3]
+                if (home != (rows[:, -2] == 0)).any():
+                    raise RuntimeError("a solution does not reach its target in the promised number of moves")
+                rows, good = rows[~home], good[~home]
+                if split == "train":
+                    steps.append(rows.astype(np.int32))
+        starts = np.concatenate(starts)
+        return all_walls, starts, np.concatenate(steps) if steps else starts[:0]
+
+    def _split(self, rows):
+        rows = rows.astype(np.int64)
+        return rows[:, 0], rows[:, 1:-3], rows[:, -3], rows[:, -2]
+
+    def sample(self, rng, count, needs_blocker=None):
+        """Random starting positions. needs_blocker works as in TwoRobotPool."""
+        rows = self.natural
+        if needs_blocker is not None:
+            rows = rows[rows[:, -1] == needs_blocker]
+        return self._split(rows[rng.integers(len(rows), size=count)])
+
+    def sample_levels(self, rng, levels):
+        """One random puzzle for each requested shortest-solution length."""
+        out = np.empty((len(levels), self.robots + 4), dtype=np.int32)
         for k in np.unique(levels):
             where = levels == k
             pool = self.by_level[k]

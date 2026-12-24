@@ -2,12 +2,73 @@
 
 An agent that learns the sliding puzzle from the board game Ricochet Robots.
 A robot slides until something stops it. The blue robot must stop exactly on the
-target, in as few moves as possible. In the two-robot version the agent can also
-move a grey robot, and use it as a blocker.
+target, in as few moves as possible. The agent can also move the other robots, and
+use them as blockers.
 
-Agents are trained with PPO (Stable-Baselines3) and a small CNN on random 8x8
-boards. They are scored on boards they have never seen, next to random play and a
-perfect solver. A game ends after 20 moves.
+Agents are trained with PPO (Stable-Baselines3) on random boards. They are scored on
+boards they have never seen, next to random play and a perfect solver. A game ends
+after 20 moves. There are three versions: one or two robots on a small 8x8 board, and
+the full-size game.
+
+## Full size: 16x16 with four robots
+
+![Four-robot agent next to the perfect solver](docs/four_robots.gif)
+
+Boards are random, but laid out like the real game: a closed block in the middle, two
+short walls on each edge, and 17 corners where targets can be. The real game's "any
+robot" target is left out.
+
+Average of two training seeds (50M steps). Each cell is puzzles solved / solved in the
+fewest possible moves. "Best guess" and "look ahead" are explained in the next section.
+
+| Puzzles | Random play | Best guess | Look ahead |
+|---|---|---|---|
+| Natural mix | 3.0% / 0.5% | 94.5% / 51.5% | 99.0% / 87.4% |
+| **Another robot has to move** | 0.1% / 0.0% | 92.2% / 38.2% | 98.6% / 80.1% |
+| 8 moves | 0.0% / 0.0% | 95.3% / 25.8% | 99.7% / 79.7% |
+| 10 moves | 0.0% / 0.0% | 86.3% / 18.1% | 97.7% / 56.0% |
+| 12 moves | 0.0% / 0.0% | 69.0% / 11.1% | 92.0% / 34.3% |
+| 14 moves | 0.0% / 0.0% | 39.7% / 5.0% | 78.9% / 18.0% |
+
+Each length was scored on 400 puzzles per seed, so those rows can be off by a few
+points. "Natural mix" is random positions that can be solved in 14 moves or fewer,
+which is 99.5% of them.
+
+### A network that knows where slides end
+
+The plain CNN used on the small board learned slowly here. The full-size agent uses a
+network that is told where a slide from each cell would end, and judges each move from
+the cell where the robot would land. It is also not tied to a board size. After the
+same 6M training steps (one run each, validation boards, natural mix):
+
+| Network | Best guess solves | Look ahead solves | Training time |
+|---|---|---|---|
+| Plain CNN | 14.8% | 48.4% | 12.1 minutes |
+| Slide network | 79.4% | 93.8% | 10.1 minutes |
+
+### Speed
+
+Average milliseconds per puzzle, one puzzle at a time. The solver (`fast_solver.c`)
+uses one core of an i9-13900K, the agent an RTX 5090.
+
+| Puzzles | Perfect solver | Best guess | Look ahead |
+|---|---|---|---|
+| 8x8, two robots, natural mix | 0.05 | 6.8 | 4.4 |
+| 8x8, two robots, 12 moves | 0.06 | 13.4 | 9.8 |
+| 16x16, four robots, natural mix | 1.2 | 10.9 | 8.3 |
+| 16x16, four robots, 12 moves | 17.2 | 22.1 | 19.0 |
+
+The perfect solver is faster, but it slows down much more as the game grows. On
+12-move puzzles the full-size game costs it nearly 300 times more, and the agent about
+twice as much. Best guess is slower than looking ahead because it takes more moves, and
+plays all 20 when it fails.
+
+Playing 2,000 puzzles of 12 moves at once, best guess takes 0.14 ms per puzzle, the
+solver 2.1 ms on 16 threads, and looking ahead 11.6 ms.
+
+Training for 50M steps took 49 minutes on 8x8 with two robots and 72 minutes on 16x16
+with four, with two runs sharing the GPU. The networks differ, so this is not a pure
+comparison of board size.
 
 ## Two robots
 
@@ -74,7 +135,7 @@ differently: with two robots, the target can be any cell.
 
 ## Setup
 
-Python 3.11 and an NVIDIA GPU:
+Python 3.11, an NVIDIA GPU, and gcc (the exact solver is compiled on first use):
 
 ```bash
 pip install -r requirements.txt
@@ -91,6 +152,12 @@ python train.py --name two_long --robots 2 --boards 1000000 --steps 50e6 --lr 3e
     --resume runs/two/best.zip --start-level 12 --favour-long    # then practise long puzzles
 python -m ricochet.evaluate runs/two_long/best   # score on unseen boards
 python render.py runs/two_long/best.zip --look-ahead 16    # animate agent vs perfect solver
+
+# Full size, 72 minutes with two runs side by side
+python train.py --name four --size 16 --robots 4 --network slide --boards 600000 \
+    --steps 50e6 --pass-rate 0.7 --favour-long
+python -m ricochet.evaluate runs/four/best --count 2000
+python -m ricochet.timing runs/four/best         # solver against agent, on an idle machine
 ```
 
 ## Files
@@ -98,10 +165,12 @@ python render.py runs/two_long/best.zip --look-ahead 16    # animate agent vs pe
 | File | What it does |
 |---|---|
 | `ricochet/game.py` | Rules: random walls and sliding |
-| `ricochet/solver.py` | Finds the shortest solution |
+| `ricochet/solver.py` | Simple solver, used to check the fast ones |
+| `ricochet/fast_solver.c`, `.py` | Fast exact solver for up to four robots |
 | `ricochet/solver2.py` | Grades every two-robot position on the GPU |
 | `ricochet/puzzles.py` | Makes puzzles and sorts them by difficulty |
 | `ricochet/env.py` | The RL environment, with puzzles that get harder as the agent improves |
-| `ricochet/model.py` | The neural network |
+| `ricochet/model.py` | The two neural networks |
 | `ricochet/search.py` | Looking ahead with a trained agent |
 | `ricochet/evaluate.py` | Scores an agent |
+| `ricochet/timing.py` | Times the agent against the solver |

@@ -4,3 +4,9 @@ runs/
 __pycache__/
 *.pyc
 .claude/settings.local.json
+
+# Compiled from fast_solver.c on first use
+ricochet/_build/
+
+# Puzzles made by ricochet/puzzles.py
+cache/

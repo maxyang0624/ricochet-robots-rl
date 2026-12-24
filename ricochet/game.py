@@ -39,6 +39,42 @@ def make_walls(rng, count, n=8, corners=6, singles=3):
     return walls
 
 
+def make_game_boards(rng, count):
+    """Random 16x16 boards laid out like the real board game: a closed 2x2 block in the
+    middle, two short walls on every edge, and 17 L-shaped corners that do not touch.
+    Returns the walls and the 17 corner cells, which are where targets go."""
+    n = 16
+    walls = make_walls(rng, count, n, corners=0, singles=0)
+    b = np.arange(count)
+
+    def add(cell, direction):  # never called for a wall on the edge of the board
+        walls[b, cell, direction] = True
+        walls[b, cell + deltas(n)[direction], OPPOSITE[direction]] = True
+
+    for r, c, sides in [(7, 7, (UP, LEFT)), (7, 8, (UP, RIGHT)), (8, 7, (DOWN, LEFT)), (8, 8, (DOWN, RIGHT))]:
+        for d in sides:
+            add(np.full(count, r * n + c), np.full(count, d))
+    for low, high in [(1, 7), (8, 14)]:  # one wall in each half of each edge
+        for line in (0, n - 1):
+            add(line * n + rng.integers(low, high, size=count), np.full(count, RIGHT))
+            add(rng.integers(low, high, size=count) * n + line, np.full(count, DOWN))
+
+    row, col = np.divmod(np.arange(n * n), n)
+    inside = (row > 0) & (row < n - 1) & (col > 0) & (col < n - 1)
+    free = np.tile(inside & ~((abs(row - 7.5) < 2) & (abs(col - 7.5) < 2)), (count, 1))
+    quarter = (row >= 8) * 2 + (col >= 8)
+    order = rng.random((count, n * n), dtype=np.float32)
+    corners = np.empty((count, 17), dtype=np.int64)
+    for k in range(17):  # one corner of each shape in each quarter, then one anywhere
+        cell = np.where(free & ((quarter == k // 4) | (k == 16)), order, -1).argmax(1)
+        corners[:, k] = cell
+        shape = np.full(count, k % 4) if k < 16 else rng.integers(4, size=count)
+        add(cell, shape // 2)      # up or down
+        add(cell, 2 + shape % 2)   # left or right
+        free &= (abs(row - row[cell][:, None]) > 1) | (abs(col - col[cell][:, None]) > 1)
+    return walls, corners
+
+
 def slide(walls, robots, robot, direction, n):
     """Final cell of the moved robot, for each board. robots: [board, robot] cells."""
     b = np.arange(len(robots))

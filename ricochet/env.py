@@ -58,10 +58,10 @@ class RicochetVecEnv(VecEnv):
             levels = self.rng.choice(lengths, size=len(idx), p=lengths / lengths.sum())
         else:
             levels = self.rng.integers(1, self.level + 1, size=len(idx))
-        board, robots, _ = self.pool.sample_levels(self.rng, levels)
+        board, robots, target, _ = self.pool.sample_levels(self.rng, levels)
         self.walls[idx] = self.pool.walls[board]
         self.robots[idx] = robots
-        self.target[idx] = self.pool.target[board]
+        self.target[idx] = target
         self.shortest[idx] = levels
         self.moves[idx] = 0
 

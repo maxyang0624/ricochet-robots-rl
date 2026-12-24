@@ -11,11 +11,11 @@ from ricochet.evaluate import make_obs, model_policy
 from ricochet.game import DOWN, LEFT, RIGHT, UP, slide
 from ricochet.puzzles import make_pool
 from ricochet.search import play_look_ahead
-from ricochet.solver import solve
+from ricochet.fast_solver import solve_many
 
-CELL, PAD, HEAD = 44, 16, 58
+CELL, PAD, HEAD = 44, 16, 58  # CELL is made smaller for bigger boards
 INK, GRID, WALL = "#22303c", "#dfe5ea", "#22303c"
-ROBOTS, TARGET = ["#1f77d0", "#8a949e"], "#f2a33a"  # the blue robot must reach the target
+ROBOTS, TARGET = ["#1f77d0", "#8a949e", "#3f9b5f", "#c0504d"], "#f2a33a"  # the blue robot must reach the target
 FONT, BIG = ImageFont.load_default(13), ImageFont.load_default(16)
 
 
@@ -30,10 +30,12 @@ def draw_board(walls, robots, target, n, title, subtitle):
         d.line([PAD + k * CELL, HEAD, PAD + k * CELL, HEAD + size], GRID)
         d.line([PAD, HEAD + k * CELL, PAD + size, HEAD + k * CELL], GRID)
     x, y = PAD + target % n * CELL, HEAD + target // n * CELL
-    d.rectangle([x + 9, y + 9, x + CELL - 9, y + CELL - 9], TARGET)
-    for (row, col), color in zip(robots, ROBOTS):
+    gap = CELL // 5
+    d.rectangle([x + gap, y + gap, x + CELL - gap, y + CELL - gap], TARGET)
+    gap = CELL // 6
+    for (row, col), color in list(zip(robots, ROBOTS))[::-1]:
         x, y = PAD + col * CELL, HEAD + row * CELL
-        d.ellipse([x + 7, y + 7, x + CELL - 7, y + CELL - 7], color, outline="white", width=2)
+        d.ellipse([x + gap, y + gap, x + CELL - gap, y + CELL - gap], color, outline="white", width=2)
     for cell in range(n * n):
         x, y = PAD + cell % n * CELL, HEAD + cell // n * CELL
         ends = {UP: (x, y, x + CELL, y), DOWN: (x, y + CELL, x + CELL, y + CELL),
@@ -75,20 +77,22 @@ if __name__ == "__main__":
 
     model = PPO.load(args.model, device="cpu")
     policy = model_policy(model)
-    pool = make_pool("test", 20_000, model.action_space.n // 4)
-    n = pool.n
-    boards, starts, _ = pool.sample_levels(np.random.default_rng(args.seed), np.array(args.levels))
+    n = model.observation_space.shape[1]
+    CELL = 352 // n
+    pool = make_pool("test", 20_000, model.action_space.n // 4, n)
+    boards, starts, targets, _ = pool.sample_levels(np.random.default_rng(args.seed), np.array(args.levels))
     frames = []
     agent_name = f"Agent, looking ahead ({args.look_ahead} lines)" if args.look_ahead else "Agent"
     routes = [None] * len(boards)
     if args.look_ahead:
-        routes = play_look_ahead(model, pool, boards, starts, args.look_ahead)[2]
-    for b, start, route in zip(boards, starts, routes):
-        walls, target = pool.walls[b], pool.target[b]
-        path = solve(walls, start, target, n)
+        routes = play_look_ahead(model, pool, boards, starts, targets, args.look_ahead)[2]
+    for b, start, target, route in zip(boards, starts, targets, routes):
+        walls = pool.walls[b]
+        length, _, path = solve_many(walls[None], [0], start[None], [target], n)
+        path = path[0, :length[0]]
         agent = follow(walls, start, target, n, lambda i, r: route[i] if route is not None else policy(
             make_obs(walls[None], r, np.array([target]), n))[0])
-        perfect = follow(walls, start, target, n, lambda i, r: path[i][0] * 4 + path[i][1])
+        perfect = follow(walls, start, target, n, lambda i, r: path[i])
         won = agent[-1][0] == target
         print(f"shortest {len(path)}, agent {len(agent) - 1 if won else 'failed'}")
         runs = [positions(agent, n), positions(perfect, n)]

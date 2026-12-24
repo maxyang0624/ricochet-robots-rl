@@ -21,16 +21,16 @@ class LookAhead:
     def __init__(self, model, width):
         self.model, self.width = model, width
 
-    def play(self, pool, boards, robots):
+    def play(self, pool, boards, robots, target):
         from .search import play_look_ahead
-        return play_look_ahead(self.model, pool, boards, robots, self.width)[0]
+        return play_look_ahead(self.model, pool, boards, robots, target, self.width)[0]
 
 
-def play(policy, pool, boards, robots):
+def play(policy, pool, boards, robots, target):
     """Moves used on each puzzle, or 0 if it was not solved in MAX_MOVES."""
     if hasattr(policy, "play"):  # a planner that plays whole games itself
-        return policy.play(pool, boards, robots)
-    walls, target = pool.walls[boards], pool.target[boards]
+        return policy.play(pool, boards, robots, target)
+    walls = pool.walls[boards]
     robots = robots.copy()
     used = np.zeros(len(boards), dtype=np.int64)
     active = np.arange(len(boards))
@@ -47,8 +47,8 @@ def play(policy, pool, boards, robots):
     return used
 
 
-def score(policy, pool, boards, robots, shortest):
-    used = play(policy, pool, boards, robots)
+def score(policy, pool, boards, robots, target, shortest):
+    used = play(policy, pool, boards, robots, target)
     solved = used > 0
     return {"solved": solved.mean(), "perfect": (used == shortest).mean(),
             "extra_moves": (used - shortest)[solved].mean() if solved.any() else float("nan")}
@@ -57,7 +57,7 @@ def score(policy, pool, boards, robots, shortest):
 def report(policies, pool, count=10_000, per_level=2_000, seed=0):
     rng = np.random.default_rng(seed)
     sets = [("natural mix", *pool.sample(rng, count))]
-    if pool.robots == 2:
+    if pool.robots > 1:
         sets.append(("no blocker", *pool.sample(rng, count, needs_blocker=False)))
         sets.append(("needs blocker", *pool.sample(rng, count, needs_blocker=True)))
     for k in range(1, pool.max_level + 1):
@@ -80,14 +80,16 @@ if __name__ == "__main__":
     parser.add_argument("model", nargs="?", help="path to a saved model; leave out for random play only")
     parser.add_argument("--split", default="test", choices=["validation", "test"])
     parser.add_argument("--robots", type=int, default=1, help="only needed without a model")
+    parser.add_argument("--size", type=int, default=8, choices=[8, 16], help="only needed without a model")
     parser.add_argument("--look-ahead", type=int, default=16, help="lines of play to keep when looking ahead")
+    parser.add_argument("--count", type=int, default=10_000, help="puzzles in each mix; a fifth as many for each length")
     args = parser.parse_args()
-    robots, policies = args.robots, {}
+    robots, size, policies = args.robots, args.size, {}
     if args.model:
         model = PPO.load(args.model, device="cuda")
-        robots = model.action_space.n // 4
+        robots, size = model.action_space.n // 4, model.observation_space.shape[1]
         policies["agent (best guess)"] = model_policy(model)
         policies["agent (sampled)"] = model_policy(model, deterministic=False)
         policies[f"agent (looks ahead, {args.look_ahead})"] = LookAhead(model, args.look_ahead)
     policies = {"random": random_policy(robots), **policies}
-    report(policies, make_pool(args.split, 20_000, robots))
+    report(policies, make_pool(args.split, 20_000 if size == 8 else 100_000, robots, size), args.count, args.count // 5)
