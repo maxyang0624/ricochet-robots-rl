@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Ricochet Robots</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%231f77d0'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme: light; --ink: #22303c; --soft: #55636f; --line: #d5dce2; --tint: #f3f6f8; --blue: #1a68b8; --orange: #f2a33a; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: #fff; color: var(--ink); font: 16px/1.45 "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+[hidden] { display: none !important; }
+main { max-width: 1140px; margin: auto; padding: 20px 24px 40px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; margin-bottom: 14px; }
+h1 { font-size: 30px; line-height: 1.1; margin: 0; letter-spacing: -.02em; }
+h2 { font-size: 20px; margin: 0 0 10px; }
+p { margin: 0; }
+.soft { color: var(--soft); font-size: 14px; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 36px; align-items: start; }
+.stage { max-width: calc(100vh - 100px); min-width: min(100%, 440px); width: 100%; justify-self: end; position: sticky; top: 16px; }
+#board { display: block; width: 100%; user-select: none; -webkit-user-select: none; }
+#status { min-height: 26px; font-weight: 600; }
+#status.won { color: #1f6b3d; }
+#moves { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+
+button { font: inherit; font-weight: 600; color: var(--ink); background: #fff; border: 1.5px solid var(--line); border-radius: 8px; min-height: 44px; padding: 6px 12px; cursor: pointer; touch-action: manipulation; }
+button:hover { border-color: var(--soft); }
+button:disabled { color: #6c7882; background: var(--tint); border-color: var(--tint); cursor: default; }
+button:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+button[aria-pressed=true], button[aria-current] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+button svg { width: 22px; height: 22px; flex: none; }
+.main { background: var(--blue); border-color: var(--blue); color: #fff; width: 100%; min-height: 50px; font-size: 17px; }
+.main:hover { background: #14528f; border-color: #14528f; }
+.main[aria-disabled=true] { background: #e2eaf2; border-color: #e2eaf2; color: var(--ink); }
+
+.controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin: 14px 0 12px; }
+#picker { flex: 1 1 168px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#picker button { display: flex; align-items: center; gap: 5px; padding: 6px; font-size: 15px; }
+#pad { display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; }
+#pad button { padding: 0; font-size: 20px; }
+#pad button:first-child { grid-column: 2; }
+#pad button:nth-child(2) { grid-column: 1; }
+.row { display: flex; gap: 6px; }
+.row button { flex: 1 1 auto; padding-inline: 8px; white-space: nowrap; }
+#agent { border-top: 1.5px solid var(--line); margin-top: 22px; padding-top: 18px; display: grid; gap: 12px; }
+#agent h2 { margin: 0; }
+.note { background: #fdf1de; border-radius: 8px; padding: 9px 12px; font-size: 14px; }
+#offline { background: #fbe6e5; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 7px 0; border-bottom: 1.5px solid var(--line); font-weight: 400; }
+td:nth-child(2) { font-weight: 700; padding-inline: 8px; }
+td:last-child { text-align: right; white-space: nowrap; }
+#answer { display: grid; gap: 12px; }
+#route { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; grid-auto-flow: row; }
+#route button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 4px 9px; font-size: 15px; line-height: 1.2; }
+#route button.done { background: var(--tint); }
+#route small { font-weight: 400; display: block; }
+#route i { font-style: normal; font-weight: 400; color: var(--soft); font-size: 13px; min-width: 16px; text-align: right; }
+
+.piece { cursor: grab; outline: none; transition: transform var(--time, 0ms) cubic-bezier(.35, .05, .5, 1); }
+.piece.drag, .jump .piece { cursor: grabbing; transition: none; }
+.piece .hit { fill: transparent; }
+.piece .ring, .piece .focus { fill: none; opacity: 0; }
+.piece .ring { stroke: var(--ink); stroke-width: 2.5; }
+.piece.selected .ring { opacity: 1; }
+.piece .focus { stroke: var(--blue); stroke-width: 3; }
+.piece:focus-visible .focus { opacity: 1; }
+.piece.drag .art { transform: scale(1.25); }
+.landing { cursor: pointer; }
+.landing rect { fill: transparent; }
+.landing:hover rect { fill: #22303c14; }
+@media (pointer: coarse) { .robot .hit { r: 29px; } .keys { display: none; } }
+
+@media (max-width: 860px) {
+  main { padding: 14px 16px 32px; }
+  h1 { font-size: 26px; }
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .stage { max-width: 640px; justify-self: center; position: static; }
+}
+@media (max-width: 480px) { .stage { margin-inline: -8px; width: calc(100% + 16px); min-width: 0; } }
+@media (prefers-reduced-motion: reduce) { .piece { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Ricochet Robots</h1>
+    <p>Robots slide until something stops them. Get blue to stop on the star.</p>
+  </header>
+  <div id="offline" role="alert" hidden><span>Can't reach the server. Check that <b>web/server.py</b> is still running.</span><button id="retry">Try again</button></div>
+  <div class="layout">
+    <div class="stage"><svg id="board" viewBox="-3 -3 646 646" role="group" aria-label="Board, 16 by 16"></svg></div>
+    <div>
+      <p id="moves">0 moves</p>
+      <p id="status" role="status"></p>
+      <div class="controls">
+        <div id="picker" role="group" aria-label="Robot to move"></div>
+        <div id="pad" role="group" aria-label="Slide the robot"></div>
+      </div>
+      <div class="row">
+        <button id="undo">Undo</button><button id="reset">Reset</button><button id="new">New board</button>
+      </div>
+      <p class="soft" style="margin-top: 10px">Slide with the arrows, or press a ring on the board. Drag a robot or the star to set up your own puzzle.<span class="keys"> Keys: 1 to 4 pick a robot, arrows slide it, Shift + arrows move a piece by one cell.</span></p>
+
+      <section id="agent" aria-labelledby="ask-title">
+        <h2 id="ask-title">Ask the agent</h2>
+        <div class="row" role="group" aria-label="How the agent plays">
+          <button data-mode="look_ahead">Look ahead</button><button data-mode="best_guess">Best guess</button>
+        </div>
+        <p id="mode-note" class="soft"></p>
+        <p id="corner-note" class="note" hidden>The agent only practised with the star in one of this board's 17 corners. Anywhere else, it often fails.</p>
+        <button id="ask" class="main">Find a solution</button>
+        <div id="answer" hidden>
+          <table>
+            <tbody>
+              <tr><th scope="row">Agent</th><td id="agent-moves"></td><td id="agent-time"></td></tr>
+              <tr><th scope="row">Shortest possible</th><td id="solver-moves"></td><td id="solver-time"></td></tr>
+            </tbody>
+          </table>
+          <p id="verdict"></p>
+          <div id="player">
+            <div class="row"><button id="back">Back</button><button id="play">Play</button><button id="next">Next</button></div>
+            <ol id="route" style="margin-top: 8px"></ol>
+          </div>
+          <p class="soft">The shortest length comes from a separate exact search. The agent never sees it.</p>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script>
+const N = 16, C = 40, MIDDLE = [119, 120, 135, 136], TARGET = 4; // piece 4 is the star
+const DIRS = ["up", "down", "left", "right"], KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"], STEP = [-N, N, -1, 1];
+const STAR = r => Array.from({length: 10}, (_, i) => {
+  const a = Math.PI * i / 5, s = i % 2 ? r * .45 : r;
+  return (s * Math.sin(a)).toFixed(1) + "," + (-s * Math.cos(a)).toFixed(1);
+}).join(" ");
+const ROBOTS = [
+  {name: "Blue", color: "#1f77d0", edge: "#12497f", shape: `<circle r="14"/><polygon points="${STAR(8.5)}" fill="#fff" stroke="none"/>`},
+  {name: "Grey", color: "#8a949e", edge: "#4c565f", shape: `<rect x="-12" y="-12" width="24" height="24" rx="3"/>`},
+  {name: "Green", color: "#3f9b5f", edge: "#1f5a33", shape: `<path d="M0-15 15 11.5H-15Z"/>`},
+  {name: "Red", color: "#c0504d", edge: "#7a2b29", shape: `<path d="M0-16 16 0 0 16-16 0Z"/>`},
+];
+const art = r => `<g class="art" fill="${ROBOTS[r].color}" stroke="${ROBOTS[r].edge}" stroke-width="2" stroke-linejoin="round">${ROBOTS[r].shape}</g>`;
+const icon = r => `<svg viewBox="-18 -18 36 36" aria-hidden="true">${art(r)}</svg>`;
+const NOTES = {
+  look_ahead: "Imagines many ways to play and keeps the 16 it rates best.",
+  best_guess: "Plays the move it likes best, one at a time, for up to 20 moves.",
+};
+const $ = id => document.getElementById(id);
+const svg = $("board"), calm = matchMedia("(prefers-reduced-motion: reduce)");
+const plural = k => k + (k === 1 ? " move" : " moves");
+const wait = ms => new Promise(done => setTimeout(done, ms));
+
+let walls = null, corners = [], target = 0;
+let path = [];         // robot cells after each move; path[0] is the position Reset returns to
+let route = null;      // the agent's answer: {base, positions, steps, ...}; it starts at path[base]
+let selected = 0, mode = "look_ahead";
+let version = 0;       // goes up whenever the position changes
+let landings = null;   // promise of where every robot would stop, from the server
+let asking = null, playing = false, timer = 0, queue = Promise.resolve(), drag = null;
+
+const robots = () => path[path.length - 1];
+const solved = () => robots()[0] === target;
+const cellAt = c => [(c % N + .5) * C, (Math.floor(c / N) + .5) * C];
+
+// --- Talking to the server ---
+
+async function api(url, data, control = new AbortController()) {
+  const limit = setTimeout(() => control.abort("slow"), 60000);
+  let reply, body;
+  try {
+    reply = await fetch(url, {signal: control.signal, ...data && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)}});
+    body = await reply.json();
+  } catch (error) {
+    if (control.signal.aborted && control.signal.reason !== "slow") throw null; // we stopped it ourselves
+    $("offline").hidden = false;
+    throw new Error("No answer from the server.");
+  } finally {
+    clearTimeout(limit);
+  }
+  $("offline").hidden = true;
+  if (!reply.ok) throw new Error(body.error);
+  return body;
+}
+
+function lookUpLandings() {
+  const mine = version;
+  const answer = landings = api("/api/landings", {walls, robots: robots()}).then(d => d.landings);
+  answer.then(() => mine === version && draw(), () => { if (landings === answer) landings = null; });
+  return answer;
+}
+
+// --- Changing the position ---
+
+function say(text, won = false) { $("status").textContent = text; $("status").classList.toggle("won", won); }
+
+function changed(text) {
+  version++;
+  if (asking) { asking.abort("changed"); asking = null; }
+  if (solved()) {
+    const count = plural(path.length - 1), agent = route ? route.steps.length : 0;
+    say(!agent ? `Solved! Blue is on the star in ${count}.` : agent === path.length - 1 ? `The agent solved it in ${count}.`
+      : `Solved in ${count}: ${path.length - 1 - agent} by you, ${agent} by the agent.`, true);
+  } else say(text ?? `${ROBOTS[selected].name} is ready to slide.`);
+  lookUpLandings().catch(() => {});
+  draw();
+}
+
+function setUp(newRobots, newTarget, text) { // a new starting position
+  stop(); route = null; queue = Promise.resolve();
+  path = [newRobots]; target = newTarget;
+  svg.classList.add("jump"); // these are not slides, so do not animate them
+  changed(text);
+  svg.getBoundingClientRect(); // apply the new places before animation is back on
+  svg.classList.remove("jump");
+}
+
+function slide(robot, d) { // one after another, so that fast key presses are not lost
+  if (!walls) return;
+  stop(); select(robot);
+  const wanted = path[0];
+  queue = queue.then(async () => {
+    if (path[0] !== wanted || solved()) return;
+    const mine = version;
+    let ends;
+    try { ends = await (landings || lookUpLandings()); } catch (error) { return error && say(error.message); }
+    if (mine !== version) return;
+    const to = ends[robot][d];
+    if (to === robots()[robot]) return say(`${ROBOTS[robot].name} can't move ${DIRS[d]}.`);
+    route = null;
+    path.push(robots().with(robot, to));
+    changed();
+  });
+}
+
+function undo() {
+  if (path.length < 2) return;
+  stop(); path.pop();
+  if (route && path.length - 1 < route.base) route = null;
+  changed("Took back one move.");
+}
+
+function reset() {
+  stop(); path = path.slice(0, 1);
+  if (route && route.base > 0) route = null;
+  changed("Back to the start.");
+}
+
+async function newBoard() {
+  stop(); $("new").disabled = true;
+  try {
+    const data = await api("/api/board");
+    walls = data.walls; corners = data.corners; selected = 0;
+    drawWalls();
+    setUp(data.robots, data.target, "New board. Blue is ready to slide.");
+  } catch (error) { if (error) say(error.message); }
+  $("new").disabled = false;
+}
+
+function whyNot(piece, cell) { // why this piece cannot be put on this cell
+  if (cell === null) return "That is outside the board.";
+  if (MIDDLE.includes(cell)) return "The middle is closed.";
+  if (cell === target && piece !== TARGET) return "The star is already there.";
+  if (robots().some((c, r) => c === cell && r !== piece)) return "A robot is already there.";
+  return "";
+}
+
+function put(piece, cell) {
+  if (cell === (piece === TARGET ? target : robots()[piece])) return draw();
+  const problem = whyNot(piece, cell);
+  if (problem) { say(problem); return draw(); }
+  if (piece === TARGET) setUp(robots(), cell, "Moved the star. This is the new start.");
+  else setUp(robots().with(piece, cell), target, `Moved ${ROBOTS[piece].name.toLowerCase()}. This is the new start.`);
+}
+
+function nudge(piece, d) { // one cell over, skipping cells that are taken
+  let cell = piece === TARGET ? target : robots()[piece];
+  do {
+    const next = cell + STEP[d];
+    if (next < 0 || next >= N * N || (d > 1 && Math.floor(next / N) !== Math.floor(cell / N))) return;
+    cell = next;
+  } while (whyNot(piece, cell));
+  put(piece, cell);
+}
+
+function select(robot) {
+  if (selected === robot) return;
+  selected = robot;
+  if (!solved()) say(`${ROBOTS[robot].name} is ready to slide.`);
+  draw();
+}
+
+// --- The agent ---
+
+async function ask() {
+  if (!walls || asking) return;
+  if (solved()) return say("Blue is already on the star. Press Reset, or move a piece first.");
+  stop(); route = null;
+  const control = asking = new AbortController();
+  say("The agent is thinking..."); draw();
+  try {
+    const data = await api("/api/solve", {walls, robots: robots(), target, mode}, control);
+    if (asking !== control) return;
+    asking = null;
+    if (data.already_solved) { draw(); return say("Blue is already on the star."); }
+    const positions = [robots()];
+    for (const s of data.agent.route) positions.push(positions[positions.length - 1].with(s.robot, s.to));
+    route = {base: path.length - 1, positions, steps: data.agent.route, ...data};
+    const good = data.agent.result === "solved";
+    say(good ? `The agent found a way in ${plural(route.steps.length)}.` : "The agent did not find a way.");
+    showAnswer(); draw();
+    if (good && !calm.matches) play();
+    else $("answer").scrollIntoView({block: "nearest"});
+  } catch (error) {
+    if (asking === control) { asking = null; if (error) say(error.message); draw(); }
+  }
+}
+
+const at = () => path.length - 1 - route.base; // how many of the agent's moves are on the board
+
+function goTo(k) {
+  if (!route || k < 0 || k > route.steps.length) return;
+  if (k) selected = route.steps[k - 1].robot;
+  path = path.slice(0, route.base + 1).concat(route.positions.slice(1, k + 1));
+  changed(k ? `Agent's move ${k} of ${route.steps.length}.` : "Before the agent's first move.");
+}
+
+async function play() {
+  if (at() === route.steps.length) goTo(0);
+  playing = true; draw();
+  if (svg.getBoundingClientRect().top < 0) svg.scrollIntoView({behavior: calm.matches ? "auto" : "smooth"}); // on a phone, bring the board back
+  const mine = ++timer;
+  await wait(450);
+  while (mine === timer && at() < route.steps.length) {
+    goTo(at() + 1);
+    await wait(750);
+  }
+  if (mine === timer) { playing = false; draw(); }
+}
+
+function stop() { timer++; if (playing) { playing = false; draw(); } }
+
+function showAnswer() {
+  const {agent, solver, max_moves} = route, count = route.steps.length, extra = count - solver.moves;
+  const time = ms => ms < 10 ? ms.toFixed(1) + " ms" : ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(1) + " s";
+  $("agent-moves").textContent = agent.result === "solved" ? plural(count) : "Not solved";
+  $("agent-time").textContent = time(agent.ms);
+  $("solver-moves").textContent = solver.result === "solved" ? plural(solver.moves) : solver.result === "too_long" ? `None within ${max_moves} moves` : "Too hard to work out";
+  $("solver-time").textContent = time(solver.ms);
+  $("verdict").textContent = {
+    solved: solver.result !== "solved" ? "" : extra ? `The agent took ${extra} more than needed.` : "The agent found a shortest solution.",
+    not_found: `None of the ways it imagined reach the star within ${max_moves} moves.`,
+    loop: `After ${plural(count)} it was back in an earlier position, so it would go round in circles. This is what it tried:`,
+    move_limit: `It was not there after ${max_moves} moves. This is what it tried:`,
+  }[agent.result];
+  $("player").hidden = !count;
+  $("route").innerHTML = route.steps.map((s, i) => {
+    const stuck = route.positions[i][s.robot] === s.to;
+    return `<li><button data-step="${i + 1}"><i>${i + 1}</i>${icon(s.robot)}<span>${ROBOTS[s.robot].name} ${DIRS[s.direction]}${stuck ? "<small>can't move</small>" : ""}</span></button></li>`;
+  }).join("");
+}
+
+// --- Drawing ---
+
+function drawWalls() {
+  let d = "";
+  walls.forEach((bits, c) => {
+    const x = c % N * C, y = Math.floor(c / N) * C;
+    if (bits & 1) d += `M${x} ${y}h${C}`;
+    if (bits & 4) d += `M${x} ${y}v${C}`;
+  });
+  $("walls").setAttribute("d", d);
+}
+
+function drawLandings(ends) {
+  const from = robots()[selected], [x, y] = cellAt(from);
+  $("landings").innerHTML = playing || drag || solved() ? "" : ends[selected].map((to, d) => {
+    if (to === from) return "";
+    const [a, b] = cellAt(to), color = ROBOTS[selected].color;
+    return `<g class="landing" data-dir="${d}"><path d="M${x} ${y}L${a} ${b}" stroke="${color}" stroke-width="2" stroke-dasharray="2 6" opacity=".7"/>
+      <rect x="${a - C / 2}" y="${b - C / 2}" width="${C}" height="${C}"/><circle cx="${a}" cy="${b}" r="9" fill="#fff" stroke="${color}" stroke-width="2.5"/></g>`;
+  }).join("");
+}
+
+function drawPiece(piece, cell) {
+  const g = $("piece" + piece), old = g.dataset.cell;
+  const far = old === undefined ? 0 : Math.abs(cell % N - old % N) + Math.abs(Math.floor(cell / N) - Math.floor(old / N));
+  if (+old !== cell) g.style.setProperty("--time", 120 + 28 * far + "ms");
+  g.dataset.cell = cell;
+  g.style.transform = `translate(${cellAt(cell).join("px,")}px)`;
+  g.setAttribute("aria-label", `${piece === TARGET ? "Star" : ROBOTS[piece].name + " robot"}, row ${Math.floor(cell / N) + 1}, column ${cell % N + 1}`);
+  g.classList.toggle("selected", piece === selected);
+}
+
+function draw() {
+  if (!walls) return;
+  robots().forEach((cell, r) => drawPiece(r, cell));
+  drawPiece(TARGET, target);
+  const mine = version;
+  $("landings").innerHTML = "";
+  landings?.then(ends => mine === version && drawLandings(ends), () => {});
+  $("moves").textContent = plural(path.length - 1);
+  document.querySelectorAll("#picker button").forEach((b, r) => b.setAttribute("aria-pressed", r === selected));
+  document.querySelectorAll("#pad button").forEach(b => { b.disabled = solved(); b.setAttribute("aria-label", `Slide ${ROBOTS[selected].name.toLowerCase()} ${DIRS[b.dataset.dir]}`); });
+  document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+  $("mode-note").textContent = NOTES[mode];
+  $("corner-note").hidden = corners.includes(target);
+  $("undo").disabled = $("reset").disabled = path.length < 2;
+  $("ask").setAttribute("aria-disabled", !!asking);
+  $("ask").textContent = asking ? "Thinking..." : "Find a solution";
+  $("answer").hidden = !route;
+  if (!route) return;
+  $("back").disabled = !at();
+  $("next").disabled = at() === route.steps.length;
+  $("play").textContent = playing ? "Pause" : at() === route.steps.length ? "Play again" : "Play";
+  document.querySelectorAll("#route button").forEach((b, i) => {
+    b.classList.toggle("done", i < at());
+    if (i + 1 === at()) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+  });
+}
+
+// --- Dragging, clicking and keys ---
+
+function pointToBoard(e) {
+  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  const col = Math.floor(p.x / C), row = Math.floor(p.y / C);
+  return {x: p.x, y: p.y, cell: col >= 0 && col < N && row >= 0 && row < N ? row * N + col : null};
+}
+
+function pieceUnder(e) { // touch areas overlap, so prefer the piece whose cell was touched
+  const touched = e.target.closest(".piece"), here = pointToBoard(e).cell;
+  if (!touched) return null;
+  const robot = robots().indexOf(here);
+  return robot >= 0 ? robot : here === target ? TARGET : +touched.dataset.piece;
+}
+
+svg.addEventListener("pointerdown", e => {
+  if (!walls || drag || e.button) return;
+  const piece = pieceUnder(e);
+  if (piece === null) return;
+  svg.setPointerCapture(e.pointerId);
+  stop();
+  if (piece !== TARGET) select(piece);
+  drag = {piece, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false};
+});
+svg.addEventListener("pointermove", e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+  const {x, y, cell} = pointToBoard(e), g = $("piece" + drag.piece);
+  if (!drag.moved) {
+    drag.moved = true;
+    $("landings").innerHTML = "";
+    g.classList.add("drag");
+    $("corners").innerHTML = drag.piece === TARGET ? corners.map(c => `<rect x="${c % N * C + 3}" y="${Math.floor(c / N) * C + 3}" width="34" height="34" rx="4"/>`).join("") : "";
+  }
+  g.style.transform = `translate(${x}px,${y}px)`;
+  const ok = !whyNot(drag.piece, cell), col = cell % N * C, row = Math.floor(cell / N) * C;
+  $("drop").innerHTML = cell === null ? "" : `<g fill="${ok ? "#1a68b8" : "#c0504d"}"><rect x="${col}" width="${C}" height="640" opacity=".1"/>
+    <rect y="${row}" width="640" height="${C}" opacity=".1"/><rect x="${col}" y="${row}" width="${C}" height="${C}" opacity=".35"/></g>`;
+});
+function endDrag(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const {piece, moved} = drag;
+  drag = null;
+  $("drop").innerHTML = $("corners").innerHTML = "";
+  if (!moved) { if (piece === TARGET) say("Drag the star to put it somewhere else."); return draw(); }
+  const g = $("piece" + piece);
+  g.classList.remove("drag");
+  g.style.setProperty("--time", "120ms");
+  if (e.type === "pointerup") put(piece, pointToBoard(e).cell); else draw();
+}
+svg.addEventListener("pointerup", endDrag);
+svg.addEventListener("pointercancel", endDrag);
+svg.addEventListener("touchstart", e => { if (e.target.closest(".piece")) e.preventDefault(); }, {passive: false}); // no scrolling while dragging
+svg.addEventListener("mousedown", e => e.preventDefault()); // a click must not take the keyboard focus
+svg.addEventListener("click", e => {
+  const landing = e.target.closest(".landing");
+  if (landing) slide(selected, +landing.dataset.dir);
+});
+svg.addEventListener("focusin", e => {
+  const piece = e.target.closest(".piece")?.dataset.piece;
+  if (walls && piece < TARGET && e.target.matches(":focus-visible")) { stop(); select(+piece); }
+});
+
+document.addEventListener("keydown", e => {
+  if (!walls || drag) return;
+  if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); return undo(); }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const d = KEYS.indexOf(e.key), onStar = document.activeElement === $("piece" + TARGET);
+  if (d >= 0) {
+    e.preventDefault();
+    if (e.shiftKey) nudge(onStar ? TARGET : selected, d);
+    else if (onStar) say("Hold Shift and press an arrow to move the star.");
+    else if (!e.repeat) slide(selected, d);
+  } else if (e.key >= "1" && e.key <= "4") {
+    stop(); select(e.key - 1); draw();
+  }
+});
+
+$("undo").onclick = undo;
+$("reset").onclick = reset;
+$("new").onclick = newBoard;
+$("ask").onclick = ask;
+$("retry").onclick = () => walls ? lookUpLandings().catch(() => {}) : newBoard();
+$("back").onclick = () => { stop(); goTo(at() - 1); };
+$("next").onclick = () => { stop(); goTo(at() + 1); };
+$("play").onclick = () => playing ? stop() : play();
+$("route").onclick = e => { const b = e.target.closest("button"); if (b) { stop(); goTo(+b.dataset.step); } };
+document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { mode = b.dataset.mode; draw(); });
+
+// --- Start ---
+
+const lines = Array.from({length: N - 1}, (_, i) => `M${(i + 1) * C} 0V640M0 ${(i + 1) * C}H640`).join("");
+const piece = (i, kind, hit, inside) => `<g class="piece ${kind}" id="piece${i}" data-piece="${i}" tabindex="0" role="button">${hit}${inside}<circle class="ring" r="18.5"/><rect class="focus" x="-21" y="-21" width="42" height="42" rx="7"/></g>`;
+svg.innerHTML = `<rect width="640" height="640" fill="#fff"/><path d="${lines}" stroke="#dfe5ea" stroke-width="1.5"/>
+  <rect x="280" y="280" width="80" height="80" fill="#22303c"/>
+  <g id="corners" fill="#f2a33a" opacity=".3"></g><g id="drop"></g>
+  ${piece(TARGET, "star", `<rect class="hit" x="-20" y="-20" width="40" height="40"/><rect x="-18" y="-18" width="36" height="36" fill="#fde7c5"/>`, `<polygon class="art" points="${STAR(17)}" fill="#f2a33a" stroke="#9a5b06" stroke-width="1.5" stroke-linejoin="round"/>`)}
+  <path id="walls" fill="none" stroke="#22303c" stroke-width="5" stroke-linecap="round"/>
+  <rect width="640" height="640" fill="none" stroke="#22303c" stroke-width="5" stroke-linejoin="round"/>
+  <g id="landings"></g>
+  ${ROBOTS.map((_, r) => piece(r, "robot", `<circle class="hit" r="20"/>`, art(r))).join("")}`;
+$("picker").innerHTML = ROBOTS.map((r, i) => `<button data-robot="${i}">${icon(i)}${r.name}</button>`).join("");
+$("picker").onclick = e => { const b = e.target.closest("button"); if (b && walls) { stop(); select(+b.dataset.robot); draw(); } };
+$("pad").innerHTML = [0, 2, 1, 3].map(d => `<button data-dir="${d}">${"↑↓←→"[d]}</button>`).join("");
+$("pad").onclick = e => { const b = e.target.closest("button"); if (b) slide(selected, +b.dataset.dir); };
+newBoard();
+</script>
+</body>
+</html>

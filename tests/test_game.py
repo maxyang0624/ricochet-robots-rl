@@ -280,6 +280,42 @@ def test_four_robot_look_ahead_agrees_with_solver():
     assert all(replay(pool.walls[b], r, t, route, 16) for b, r, t, route in zip(board, robots, target, routes))
 
 
+def test_turned_boards_keep_their_solutions():
+    from ricochet.gpu_search import Boards
+    pool, rng = GamePool("validation", 3000, 4, min_per_level=20), np.random.default_rng(16)
+    boards = Boards(pool.walls, 16, turned=True, device="cpu")
+    board, robots, target, shortest = pool.sample(rng, 1000)
+    board, robots, target = boards.turn(rng, board, robots, target)
+    walls = boards.walls(board).transpose(1, 2).numpy()
+    assert len(set(board // boards.count)) == 8
+    assert (solve_many(walls, np.arange(1000), robots, target, 16)[0] == shortest).all()
+
+
+def test_gpu_search_and_its_lessons():
+    """With every line kept, the search must be exact, and so must the lessons it teaches."""
+    import torch
+
+    from ricochet.env import make_obs
+    from ricochet.gpu_search import GAMMA, Boards, search
+    pool, rng = GamePool("validation", 3000, 4, min_per_level=20), np.random.default_rng(17)
+    board, robots, target, shortest = pool.sample_levels(rng, np.repeat([1, 2, 3, 4], 5))
+    boards = Boards(pool.walls, 16)
+    b, r, t = (torch.as_tensor(x, device="cuda") for x in (board, robots, target))
+    assert (boards.observe(b, r, t).cpu().numpy() == make_obs(pool.walls[board], robots, target, 16)).all()
+    after = boards.all_moves(b, r).cpu().numpy()
+    for action in range(16):
+        there = robots.copy()
+        there[np.arange(20), action // 4] = slide(pool.walls[board], robots, np.full(20, action // 4), np.full(20, action % 4), 16)
+        assert (after[:, action] == there).all()
+    pessimist = lambda obs: torch.full((len(obs), 17), -5.0, device="cuda")  # so only proven results count
+    used, (_, at, _, worth) = search(pessimist, boards, b, r, t, 10 ** 6, lessons=True)
+    assert (used.cpu().numpy() == shortest).all()
+    value = lambda moves: GAMMA ** (moves - 1) - MOVE_COST * sum(GAMMA ** k for k in range(moves))
+    for i in range(20):
+        first = (at == r[i]).all(1).nonzero()[0, 0]
+        assert np.isclose(worth[first].max().item(), value(shortest[i]), atol=1e-4)
+
+
 if __name__ == "__main__":
     names = sys.argv[1:] or [k for k in dict(globals()) if k.startswith("test_")]
     for name in names:

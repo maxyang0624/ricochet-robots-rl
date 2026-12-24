@@ -18,21 +18,44 @@ Boards are random, but laid out like the real game: a closed block in the middle
 short walls on each edge, and 17 corners where targets can be. The real game's "any
 robot" target is left out.
 
-Average of two training seeds (50M steps). Each cell is puzzles solved / solved in the
-fewest possible moves. "Best guess" and "look ahead" are explained in the next section.
+Average of two training seeds, on unseen boards. Each cell is puzzles solved / solved in
+the fewest possible moves. "Best guess" and "look ahead" are explained in the two-robot
+section below.
 
-| Puzzles | Random play | Best guess | Look ahead |
+| Puzzles | Random play | Best guess | Look ahead | Look ahead, after search training |
+|---|---|---|---|---|
+| Natural mix | 3.0% / 0.5% | 94.9% / 53.0% | 99.2% / 87.9% | **99.9% / 94.7%** |
+| Another robot has to move | 0.1% / 0.0% | 92.0% / 38.0% | 98.2% / 80.5% | **99.9% / 91.4%** |
+| 8 moves | 0.0% / 0.0% | 92.6% / 26.6% | 99.3% / 79.1% | **99.9% / 91.8%** |
+| 10 moves | 0.0% / 0.0% | 84.3% / 16.7% | 97.2% / 52.1% | **99.9% / 76.3%** |
+| 12 moves | 0.0% / 0.0% | 66.5% / 9.8% | 92.3% / 35.2% | **99.5% / 62.6%** |
+| 14 moves | 0.0% / 0.0% | 40.8% / 4.8% | 79.2% / 19.5% | **96.3% / 46.1%** |
+
+The mix is 10,000 puzzles per seed, the lengths 1,500 (14 moves: 406). "Natural mix" is
+random positions that can be solved in 14 moves or fewer, which is 99.5% of them.
+
+### Search training: learning from its own look-ahead
+
+`train_search.py` uses the main idea behind AlphaZero. The trained agent looks ahead on
+practice puzzles, then learns the best moves and the worth of each position from what the
+search found. That makes the next search better, and so on. It is not full AlphaZero,
+which uses a different kind of search (Monte Carlo tree search). The perfect solver only
+picks puzzles of a wanted length; the agent never sees its answers.
+
+To check that this is not just the effect of training longer, the same two agents also
+got 30M more steps of plain PPO, which took at least as long:
+
+| Looking ahead | Before | More plain training | Search training |
 |---|---|---|---|
-| Natural mix | 3.0% / 0.5% | 94.5% / 51.5% | 99.0% / 87.4% |
-| **Another robot has to move** | 0.1% / 0.0% | 92.2% / 38.2% | 98.6% / 80.1% |
-| 8 moves | 0.0% / 0.0% | 95.3% / 25.8% | 99.7% / 79.7% |
-| 10 moves | 0.0% / 0.0% | 86.3% / 18.1% | 97.7% / 56.0% |
-| 12 moves | 0.0% / 0.0% | 69.0% / 11.1% | 92.0% / 34.3% |
-| 14 moves | 0.0% / 0.0% | 39.7% / 5.0% | 78.9% / 18.0% |
+| Natural mix | 99.2% / 87.9% | 99.2% / 88.4% | 99.9% / 94.7% |
+| 10 moves | 97.2% / 52.1% | 97.5% / 56.2% | 99.9% / 76.3% |
+| 12 moves | 92.3% / 35.2% | 94.1% / 38.5% | 99.5% / 62.6% |
+| 14 moves | 79.2% / 19.5% | 82.3% / 23.9% | 96.3% / 46.1% |
 
-Each length was scored on 400 puzzles per seed, so those rows can be off by a few
-points. "Natural mix" is random positions that can be solved in 14 moves or fewer,
-which is 99.5% of them.
+- Search training also turns and mirrors its boards and picks puzzle lengths a little
+  differently, so this compares two recipes, not the search alone.
+- It makes best-guess play worse: 87.6% of the natural mix solved, down from 94.9%. Use
+  these agents with look-ahead.
 
 ### A network that knows where slides end
 
@@ -69,6 +92,20 @@ solver 2.1 ms on 16 threads, and looking ahead 11.6 ms.
 Training for 50M steps took 49 minutes on 8x8 with two robots and 72 minutes on 16x16
 with four, with two runs sharing the GPU. The networks differ, so this is not a pure
 comparison of board size.
+
+The timings are for the agents before search training. The network has the same size after it.
+
+## Play with it in a browser
+
+![The website, after the agent answered](docs/website.png)
+
+```bash
+python web/server.py --model runs/four_search/final.zip    # then open http://127.0.0.1:8000
+```
+
+Drag the robots and the star, play by hand, or ask the agent for a solution. The page
+can only be opened on the machine it runs on (or through `ssh -L`). The agent only
+practised with targets in the 17 corners, and often fails when the star is elsewhere.
 
 ## Two robots
 
@@ -145,6 +182,7 @@ pip install -r requirements.txt
 
 ```bash
 python tests/test_game.py                        # check the rules, solvers and environment
+python tests/test_web.py                         # check the website
 python train.py --name one                       # one robot; results go to runs/one
 python train.py --name two --robots 2 --boards 1000000 --steps 50e6 \
     --channels 128 --blocks 6 --pass-rate 0.8    # two robots, about 50 minutes
@@ -156,7 +194,8 @@ python render.py runs/two_long/best.zip --look-ahead 16    # animate agent vs pe
 # Full size, 72 minutes with two runs side by side
 python train.py --name four --size 16 --robots 4 --network slide --boards 600000 \
     --steps 50e6 --pass-rate 0.7 --favour-long
-python -m ricochet.evaluate runs/four/best --count 2000
+python train_search.py --name four_search --resume runs/four/best.zip    # then learn from look-ahead
+python -m ricochet.evaluate runs/four_search/final --count 2000
 python -m ricochet.timing runs/four/best         # solver against agent, on an idle machine
 ```
 
@@ -172,5 +211,7 @@ python -m ricochet.timing runs/four/best         # solver against agent, on an i
 | `ricochet/env.py` | The RL environment, with puzzles that get harder as the agent improves |
 | `ricochet/model.py` | The two neural networks |
 | `ricochet/search.py` | Looking ahead with a trained agent |
+| `ricochet/gpu_search.py` | Looking ahead on thousands of puzzles at once, for search training |
+| `web/server.py`, `web/index.html` | The website |
 | `ricochet/evaluate.py` | Scores an agent |
 | `ricochet/timing.py` | Times the agent against the solver |
