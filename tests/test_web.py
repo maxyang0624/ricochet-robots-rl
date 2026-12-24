@@ -102,6 +102,8 @@ def test_answers_replay_and_are_never_too_short():
             if agent["result"] == "solved":
                 assert len(agent["route"]) >= solver["moves"] > 0
                 solved[mode] += 1
+            assert len(solver["route"]) == max(length, 0)
+            assert length < 0 or follow(walls, robots, solver["route"])[0] == target
     assert solved["look_ahead"] >= 20 and solved["best_guess"] >= 12, solved
 
 

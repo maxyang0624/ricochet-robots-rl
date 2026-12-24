@@ -6,7 +6,7 @@
 <title>Ricochet Robots</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%231f77d0'/%3E%3C/svg%3E">
 <style>
-:root { color-scheme: light; --ink: #22303c; --soft: #55636f; --line: #d5dce2; --tint: #f3f6f8; --blue: #1a68b8; --orange: #f2a33a; }
+:root { color-scheme: light; --ink: #22303c; --soft: #55636f; --line: #d5dce2; --tint: #f3f6f8; --blue: #1a68b8; }
 * { box-sizing: border-box; min-width: 0; }
 body { margin: 0; background: #fff; color: var(--ink); font: 16px/1.45 "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
 [hidden] { display: none !important; }
@@ -120,6 +120,9 @@ td:last-child { text-align: right; white-space: nowrap; }
             </tbody>
           </table>
           <p id="verdict"></p>
+          <div class="row" role="group" aria-label="Solution to show">
+            <button data-who="agent">Agent's moves</button><button data-who="solver">Shortest moves</button>
+          </div>
           <div id="player">
             <div class="row"><button id="back">Back</button><button id="play">Play</button><button id="next">Next</button></div>
             <ol id="route" style="margin-top: 8px"></ol>
@@ -157,7 +160,7 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
 
 let walls = null, corners = [], target = 0;
 let path = [];         // robot cells after each move; path[0] is the position Reset returns to
-let route = null;      // the agent's answer: {base, positions, steps, ...}; it starts at path[base]
+let route = null;      // the answer: {base, agent, solver, who, steps, positions}. who: whose steps are on show; they start at path[base]
 let selected = 0, mode = "look_ahead";
 let version = 0;       // goes up whenever the position changes
 let landings = null;   // promise of where every robot would stop, from the server
@@ -202,9 +205,10 @@ function changed(text) {
   version++;
   if (asking) { asking.abort("changed"); asking = null; }
   if (solved()) {
-    const count = plural(path.length - 1), agent = route ? route.steps.length : 0;
-    say(!agent ? `Solved! Blue is on the star in ${count}.` : agent === path.length - 1 ? `The agent solved it in ${count}.`
-      : `Solved in ${count}: ${path.length - 1 - agent} by you, ${agent} by the agent.`, true);
+    const count = plural(path.length - 1), shown = route ? route.steps.length : 0, exact = route?.who === "solver";
+    say(!shown ? `Solved! Blue is on the star in ${count}.`
+      : shown < path.length - 1 ? `Solved in ${count}: ${path.length - 1 - shown} by you, ${shown} by the ${exact ? "exact search" : "agent"}.`
+      : exact ? `Solved in ${count}, the fewest possible.` : `The agent solved it in ${count}.`, true);
   } else say(text ?? `${ROBOTS[selected].name} is ready to slide.`);
   lookUpLandings().catch(() => {});
   draw();
@@ -307,9 +311,8 @@ async function ask() {
     if (asking !== control) return;
     asking = null;
     if (data.already_solved) { draw(); return say("Blue is already on the star."); }
-    const positions = [robots()];
-    for (const s of data.agent.route) positions.push(positions[positions.length - 1].with(s.robot, s.to));
-    route = {base: path.length - 1, positions, steps: data.agent.route, ...data};
+    route = {base: path.length - 1, ...data};
+    choose("agent");
     const good = data.agent.result === "solved";
     say(good ? `The agent found a way in ${plural(route.steps.length)}.` : "The agent did not find a way.");
     showAnswer(); draw();
@@ -320,13 +323,19 @@ async function ask() {
   }
 }
 
-const at = () => path.length - 1 - route.base; // how many of the agent's moves are on the board
+function choose(who) { // whose moves to show
+  const positions = [path[route.base]], steps = route[who].route;
+  for (const s of steps) positions.push(positions[positions.length - 1].with(s.robot, s.to));
+  Object.assign(route, {who, steps, positions});
+}
+
+const at = () => path.length - 1 - route.base; // how many of the shown moves are on the board
 
 function goTo(k) {
   if (!route || k < 0 || k > route.steps.length) return;
   if (k) selected = route.steps[k - 1].robot;
   path = path.slice(0, route.base + 1).concat(route.positions.slice(1, k + 1));
-  changed(k ? `Agent's move ${k} of ${route.steps.length}.` : "Before the agent's first move.");
+  changed(k ? `${route.who === "agent" ? "Agent's move" : "Shortest solution, move"} ${k} of ${route.steps.length}.` : "Before the first move.");
 }
 
 async function play() {
@@ -345,7 +354,7 @@ async function play() {
 function stop() { timer++; if (playing) { playing = false; draw(); } }
 
 function showAnswer() {
-  const {agent, solver, max_moves} = route, count = route.steps.length, extra = count - solver.moves;
+  const {agent, solver, max_moves} = route, count = agent.route.length, extra = count - solver.moves;
   const time = ms => ms < 10 ? ms.toFixed(1) + " ms" : ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(1) + " s";
   $("agent-moves").textContent = agent.result === "solved" ? plural(count) : "Not solved";
   $("agent-time").textContent = time(agent.ms);
@@ -354,10 +363,11 @@ function showAnswer() {
   $("verdict").textContent = {
     solved: solver.result !== "solved" ? "" : extra ? `The agent took ${extra} more than needed.` : "The agent found a shortest solution.",
     not_found: `None of the ways it imagined reach the star within ${max_moves} moves.`,
-    loop: `After ${plural(count)} it was back in an earlier position, so it would go round in circles. This is what it tried:`,
-    move_limit: `It was not there after ${max_moves} moves. This is what it tried:`,
+    loop: `After ${plural(count)} it was back in an earlier position, so it would go round in circles.`,
+    move_limit: `It was not there after ${max_moves} moves.`,
   }[agent.result];
-  $("player").hidden = !count;
+  document.querySelectorAll("[data-who]").forEach(b => { b.disabled = !route[b.dataset.who].route.length; });
+  $("player").hidden = !route.steps.length;
   $("route").innerHTML = route.steps.map((s, i) => {
     const stuck = route.positions[i][s.robot] === s.to;
     return `<li><button data-step="${i + 1}"><i>${i + 1}</i>${icon(s.robot)}<span>${ROBOTS[s.robot].name} ${DIRS[s.direction]}${stuck ? "<small>can't move</small>" : ""}</span></button></li>`;
@@ -414,6 +424,7 @@ function draw() {
   $("ask").textContent = asking ? "Thinking..." : "Find a solution";
   $("answer").hidden = !route;
   if (!route) return;
+  document.querySelectorAll("[data-who]").forEach(b => b.setAttribute("aria-pressed", b.dataset.who === route.who));
   $("back").disabled = !at();
   $("next").disabled = at() === route.steps.length;
   $("play").textContent = playing ? "Pause" : at() === route.steps.length ? "Play again" : "Play";
@@ -510,6 +521,10 @@ $("back").onclick = () => { stop(); goTo(at() - 1); };
 $("next").onclick = () => { stop(); goTo(at() + 1); };
 $("play").onclick = () => playing ? stop() : play();
 $("route").onclick = e => { const b = e.target.closest("button"); if (b) { stop(); goTo(+b.dataset.step); } };
+document.querySelectorAll("[data-who]").forEach(b => b.onclick = () => {
+  stop(); goTo(0); choose(b.dataset.who); showAnswer(); draw();
+  if (!calm.matches) play();
+});
 document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { mode = b.dataset.mode; draw(); });
 
 // --- Start ---
@@ -518,8 +533,8 @@ const lines = Array.from({length: N - 1}, (_, i) => `M${(i + 1) * C} 0V640M0 ${(
 const piece = (i, kind, hit, inside) => `<g class="piece ${kind}" id="piece${i}" data-piece="${i}" tabindex="0" role="button">${hit}${inside}<circle class="ring" r="18.5"/><rect class="focus" x="-21" y="-21" width="42" height="42" rx="7"/></g>`;
 svg.innerHTML = `<rect width="640" height="640" fill="#fff"/><path d="${lines}" stroke="#dfe5ea" stroke-width="1.5"/>
   <rect x="280" y="280" width="80" height="80" fill="#22303c"/>
-  <g id="corners" fill="#f2a33a" opacity=".3"></g><g id="drop"></g>
-  ${piece(TARGET, "star", `<rect class="hit" x="-20" y="-20" width="40" height="40"/><rect x="-18" y="-18" width="36" height="36" fill="#fde7c5"/>`, `<polygon class="art" points="${STAR(17)}" fill="#f2a33a" stroke="#9a5b06" stroke-width="1.5" stroke-linejoin="round"/>`)}
+  <g id="corners" fill="${ROBOTS[0].color}" opacity=".2"></g><g id="drop"></g>
+  ${piece(TARGET, "star", `<rect class="hit" x="-20" y="-20" width="40" height="40"/><rect x="-18" y="-18" width="36" height="36" fill="#d3e5f8"/>`, `<polygon class="art" points="${STAR(17)}" fill="${ROBOTS[0].color}" stroke="${ROBOTS[0].edge}" stroke-width="1.5" stroke-linejoin="round"/>`)}
   <path id="walls" fill="none" stroke="#22303c" stroke-width="5" stroke-linecap="round"/>
   <rect width="640" height="640" fill="none" stroke="#22303c" stroke-width="5" stroke-linejoin="round"/>
   <g id="landings"></g>

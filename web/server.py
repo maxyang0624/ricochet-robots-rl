@@ -156,11 +156,12 @@ class Agent:
         steps, final = replay(walls, robots, route)
         length = int(length[0])
         assert (final[0] == target) == (result == "solved"), "the agent's route does not replay"
-        assert length < 0 or replay(walls, robots, path[0, :length])[1][0] == target, "the solver's route does not replay"
+        shortest, final = replay(walls, robots, path[0, :max(length, 0)])
+        assert length < 0 or final[0] == target, "the solver's route does not replay"
         return {"already_solved": False, "max_moves": MAX_MOVES,
                 "agent": {"result": result, "route": steps, "ms": agent_time * 1000},
                 "solver": {"result": "solved" if length >= 0 else "too_long" if length == TOO_LONG else "gave_up",
-                           "moves": length if length >= 0 else None, "ms": solver_time * 1000}}
+                           "moves": length if length >= 0 else None, "route": shortest, "ms": solver_time * 1000}}
 
 
 # --- The web server ---

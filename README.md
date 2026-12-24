@@ -103,9 +103,22 @@ The timings are for the agents before search training. The network has the same 
 python web/server.py --model runs/four_search/final.zip    # then open http://127.0.0.1:8000
 ```
 
-Drag the robots and the star, play by hand, or ask the agent for a solution. The page
+Drag the robots and the star, play by hand, or ask the agent for a solution and compare it
+with the shortest one. The page
 can only be opened on the machine it runs on (or through `ssh -L`). The agent only
 practised with targets in the 17 corners, and often fails when the star is elsewhere.
+
+There is also a version that needs no server. The rules, the agent and the exact solver are
+all inside one 0.9 MB file, which you can open directly or put on any web host:
+
+```bash
+python web/standalone/build.py --model runs/four_search/final.zip    # writes web/standalone/ricochet.html
+```
+
+It gave the same answer as the real agent on 359 of 360 test puzzles, a third of them needing
+11 moves or more. The one difference is likely from rounding the network's weights to save space.
+An answer typically took 0.3 seconds in Firefox with 8 background workers (i9-13900K), and
+0.2 to 2.3 seconds on 16 boards with one.
 
 ## Two robots
 
@@ -183,6 +196,7 @@ pip install -r requirements.txt
 ```bash
 python tests/test_game.py                        # check the rules, solvers and environment
 python tests/test_web.py                         # check the website
+python tests/test_standalone.py                  # check the version without a server (needs Firefox and clang)
 python train.py --name one                       # one robot; results go to runs/one
 python train.py --name two --robots 2 --boards 1000000 --steps 50e6 \
     --channels 128 --blocks 6 --pass-rate 0.8    # two robots, about 50 minutes
@@ -213,5 +227,6 @@ python -m ricochet.timing runs/four/best         # solver against agent, on an i
 | `ricochet/search.py` | Looking ahead with a trained agent |
 | `ricochet/gpu_search.py` | Looking ahead on thousands of puzzles at once, for search training |
 | `web/server.py`, `web/index.html` | The website |
+| `web/standalone/` | Builds the version of the website that needs no server |
 | `ricochet/evaluate.py` | Scores an agent |
 | `ricochet/timing.py` | Times the agent against the solver |

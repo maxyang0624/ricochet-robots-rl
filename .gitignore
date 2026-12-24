@@ -10,3 +10,6 @@ ricochet/_build/
 
 # Puzzles made by ricochet/puzzles.py
 cache/
+
+# Made by web/standalone/build.py
+web/standalone/ricochet.html
