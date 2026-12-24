@@ -1,4 +1,6 @@
-"""Ricochet Robots as a Stable-Baselines3 vectorised environment (one robot)."""
+"""Ricochet Robots as a Stable-Baselines3 vectorised environment.
+
+An action is robot * 4 + direction."""
 from collections import deque
 
 import numpy as np
@@ -28,29 +30,37 @@ class RicochetVecEnv(VecEnv):
     """Many games in one object, stepped together with numpy.
 
     With curriculum=True, puzzles start at 1 move long. The limit goes up by one
-    each time the agent solves 90% of recent puzzles at the current limit.
+    each time the agent solves enough of the recent puzzles (pass_rate) at the current limit.
     """
     render_mode = None
 
-    def __init__(self, pool, num_envs, seed=0, curriculum=True, window=2000, pass_rate=0.9):
+    def __init__(self, pool, num_envs, seed=0, curriculum=True, window=2000, pass_rate=0.9,
+                 start_level=1, favour_long=False):
         self.pool, self.n = pool, pool.n
         self.rng = np.random.default_rng(seed)
         self.curriculum, self.pass_rate = curriculum, pass_rate
-        self.level = 1 if curriculum else pool.max_level
+        self.level = min(start_level, pool.max_level) if curriculum else pool.max_level
+        self.favour_long = favour_long  # pick a puzzle length with chance proportional to it
         self.recent = deque(maxlen=window)
+        self.value_after_timeout = None
         n = self.n
-        super().__init__(num_envs, spaces.Box(0, 1, (6, n, n), np.float32), spaces.Discrete(4))
+        r = pool.robots
+        super().__init__(num_envs, spaces.Box(0, 1, (5 + r, n, n), np.float32), spaces.Discrete(4 * r))
         self.walls = np.zeros((num_envs, n * n, 4), dtype=bool)
-        self.robots = np.zeros((num_envs, 1), dtype=np.int64)
+        self.robots = np.zeros((num_envs, r), dtype=np.int64)
         self.target = np.zeros(num_envs, dtype=np.int64)
         self.shortest = np.zeros(num_envs, dtype=np.int64)
         self.moves = np.zeros(num_envs, dtype=np.int64)
 
     def _new_puzzles(self, idx):
-        levels = self.rng.integers(1, self.level + 1, size=len(idx))
-        board, start = self.pool.sample_levels(self.rng, levels)
+        if self.favour_long:
+            lengths = np.arange(1, self.level + 1)
+            levels = self.rng.choice(lengths, size=len(idx), p=lengths / lengths.sum())
+        else:
+            levels = self.rng.integers(1, self.level + 1, size=len(idx))
+        board, robots, _ = self.pool.sample_levels(self.rng, levels)
         self.walls[idx] = self.pool.walls[board]
-        self.robots[idx, 0] = start
+        self.robots[idx] = robots
         self.target[idx] = self.pool.target[board]
         self.shortest[idx] = levels
         self.moves[idx] = 0
@@ -66,8 +76,8 @@ class RicochetVecEnv(VecEnv):
         self._actions = np.asarray(actions)
 
     def step_wait(self):
-        zero = np.zeros(self.num_envs, dtype=np.int64)
-        self.robots[:, 0] = slide(self.walls, self.robots, zero, self._actions, self.n)
+        robot, direction = np.divmod(self._actions, 4)
+        self.robots[np.arange(self.num_envs), robot] = slide(self.walls, self.robots, robot, direction, self.n)
         self.moves += 1
         solved = self.robots[:, 0] == self.target
         done = solved | (self.moves >= MAX_MOVES)
@@ -75,12 +85,19 @@ class RicochetVecEnv(VecEnv):
         obs = self._obs()
         infos = [{} for _ in range(self.num_envs)]
         finished = np.flatnonzero(done)
+        # A game cut off by the move limit is not a real ending, so PPO adds the value
+        # the network expects from there. Stable-Baselines3 does that one game at a
+        # time, which is slow; if train.py supplies this function, do it in one batch.
+        batched = self.value_after_timeout is not None
+        timed_out = np.flatnonzero(done & ~solved)
+        if batched and len(timed_out):
+            reward[timed_out] += self.value_after_timeout(obs[timed_out])
         if len(finished):
             for i in finished:
                 length = int(self.moves[i])
                 infos[i] = {
                     "terminal_observation": obs[i].copy(),
-                    "TimeLimit.truncated": bool(not solved[i]),
+                    "TimeLimit.truncated": bool(not solved[i]) and not batched,
                     "episode": {"r": float(solved[i]) * SOLVE_REWARD - MOVE_COST * length, "l": length, "t": 0},
                 }
                 if self.shortest[i] == self.level:

@@ -7,8 +7,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ricochet.env import MAX_MOVES, MOVE_COST, RicochetVecEnv
 from ricochet.game import DOWN, LEFT, OPPOSITE, RIGHT, UP, deltas, make_walls, slide
-from ricochet.puzzles import PuzzlePool
+from ricochet.puzzles import PuzzlePool, TwoRobotPool
 from ricochet.solver import UNREACHABLE, slide_table, solve
+from ricochet.solver2 import grade
 
 
 def test_hand_made_board():
@@ -99,10 +100,96 @@ def test_env_time_limit():
     assert longest == MAX_MOVES
 
 
+def test_batched_timeout_value_matches_sb3():
+    """The batched bonus must equal what Stable-Baselines3 would add itself."""
+    pool = PuzzlePool("validation", 5000, min_per_level=50)
+    plain, batched = (RicochetVecEnv(pool, 64, seed=5, curriculum=False) for _ in range(2))
+    value = lambda obs: obs.reshape(len(obs), -1) @ np.linspace(0, 1, 6 * 64, dtype=np.float32)
+    batched.value_after_timeout = lambda obs: 0.97 * value(obs)
+    assert (plain.reset() == batched.reset()).all()
+    rng, seen = np.random.default_rng(6), 0
+    for _ in range(80):
+        actions = rng.integers(4, size=64)
+        obs1, r1, d1, i1 = plain.step(actions)
+        obs2, r2, d2, i2 = batched.step(actions)
+        for i in np.flatnonzero(d1):
+            if i1[i]["TimeLimit.truncated"]:
+                r1[i] += 0.97 * value(i1[i]["terminal_observation"][None])[0]
+                seen += 1
+            assert not i2[i]["TimeLimit.truncated"]
+        assert (obs1 == obs2).all() and (d1 == d2).all() and np.allclose(r1, r2)
+    assert seen > 50
+
+
+def test_look_ahead_agrees_with_solver():
+    """Keeping every line must find exactly the shortest solution, and never cheat."""
+    from ricochet.search import play_look_ahead
+    pool = TwoRobotPool("validation", 500, min_per_level=20)
+    boards, robots, shortest = pool.sample(np.random.default_rng(7), 60)
+    used, _, routes = play_look_ahead(None, pool, boards, robots, 10 ** 6, np.random.default_rng(0))
+    assert (used == shortest).all()
+    for b, r, route, length in zip(boards, robots, routes, used):  # replay each solution
+        r = r.copy()
+        for action in route:
+            r[action // 4] = slide(pool.walls[b:b + 1], r[None], np.array([action // 4]), np.array([action % 4]), 8)[0]
+        assert r[0] == pool.target[b] and len(route) == length
+    used, _, _ = play_look_ahead(None, pool, boards, robots, 3, np.random.default_rng(0))
+    assert ((used == 0) | (used >= shortest)).all()
+
+
 def test_splits_share_no_boards():
     boards = {s: {w.tobytes() for w in PuzzlePool(s, 20_000).walls} for s in ("train", "validation", "test")}
     assert not boards["train"] & boards["test"]
     assert not boards["train"] & boards["validation"]
+
+
+def test_two_robot_grades_match_independent_search():
+    rng = np.random.default_rng(4)
+    walls, target = make_walls(rng, 150), rng.integers(64, size=150)
+    both, alone = (g.cpu().numpy() for g in grade(walls, target, 8))
+    lengths = []
+    for b in range(150):
+        for _ in range(2):
+            a0, a1 = rng.choice(64, size=2, replace=False)
+            path = solve(walls[b], [a0, a1], target[b], 8, max_depth=60)
+            assert (UNREACHABLE if path is None else len(path)) == both[b, a0, a1]
+            # Robot 0 alone: search again with robot 1 turned into walls.
+            boxed = walls[b].copy()
+            for d in range(4):
+                boxed[a1, d] = True
+                r, c = divmod(a1, 8)
+                r, c = r + [-1, 1, 0, 0][d], c + [0, 0, -1, 1][d]
+                if 0 <= r < 8 and 0 <= c < 8:
+                    boxed[r * 8 + c, OPPOSITE[d]] = True
+            path = solve(boxed, [a0], target[b], 8, max_depth=60)
+            assert (UNREACHABLE if path is None else len(path)) == alone[b, a0, a1]
+            lengths.append(both[b, a0, a1])
+    assert len(set(lengths)) > 5  # the check covered easy and hard positions
+
+
+def test_two_robot_env_with_perfect_player():
+    """Playing the solver's grades downhill must win in exactly the promised moves."""
+    pool = TwoRobotPool("validation", 1000, min_per_level=20)
+    env = RicochetVecEnv(pool, 128, curriculum=False)
+    env.reset()
+    b, finished = np.arange(128), 0
+    for _ in range(40):
+        dist = grade(env.walls, env.target, 8)[0].cpu().numpy()
+        best, actions = np.full(128, 200), np.zeros(128, dtype=int)
+        for action in range(8):
+            robot, direction = np.full(128, action // 4), np.full(128, action % 4)
+            after = env.robots.copy()
+            after[b, robot] = slide(env.walls, env.robots, robot, direction, 8)
+            d = dist[b, after[:, 0], after[:, 1]].astype(int)
+            best, actions = np.where(d < best, d, best), np.where(d < best, action, actions)
+        shortest = env.shortest.copy()
+        obs, _, done, infos = env.step(actions)
+        assert obs.shape == (128, 7, 8, 8)
+        assert (env.robots[:, 0] != env.robots[:, 1]).all()
+        for i in np.flatnonzero(done):
+            assert not infos[i]["TimeLimit.truncated"] and infos[i]["episode"]["l"] == shortest[i]
+            finished += 1
+    assert finished > 500
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Train PPO on one-robot Ricochet Robots.  Example: python train.py --name first"""
+"""Train PPO on Ricochet Robots.  Example: python train.py --name first --robots 2"""
 import argparse
 import time
 from pathlib import Path
@@ -11,16 +11,16 @@ from stable_baselines3.common.callbacks import BaseCallback
 from ricochet.env import RicochetVecEnv
 from ricochet.evaluate import model_policy, score
 from ricochet.model import BoardCNN
-from ricochet.puzzles import PuzzlePool
+from ricochet.puzzles import make_pool
 
 
 class Progress(BaseCallback):
     """Every few rollouts, score on validation boards and keep the best model."""
 
-    def __init__(self, folder, every):
+    def __init__(self, folder, every, robots):
         super().__init__()
         self.folder, self.every, self.best, self.rollouts = folder, every, -1.0, 0
-        self.pool = PuzzlePool("validation", 20_000)
+        self.pool = make_pool("validation", 20_000, robots)
         self.puzzles = self.pool.sample(np.random.default_rng(0), 4000)
 
     def _on_training_start(self):
@@ -52,11 +52,19 @@ class Progress(BaseCallback):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--name", required=True, help="results go to runs/<name>")
+    p.add_argument("--robots", type=int, default=1, choices=[1, 2])
     p.add_argument("--steps", type=float, default=20e6)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--envs", type=int, default=1024)
     p.add_argument("--boards", type=int, default=100_000)
+    p.add_argument("--start-level", type=int, default=1, help="longest puzzles at the start")
+    p.add_argument("--favour-long", action="store_true", help="practise long puzzles more often")
+    p.add_argument("--resume", help="continue from this saved model (keeps its network size)")
+    p.add_argument("--lr", type=float, default=5e-4)
+    p.add_argument("--channels", type=int, default=64, help="network width")
+    p.add_argument("--blocks", type=int, default=4, help="network depth")
     p.add_argument("--no-curriculum", action="store_true")
+    p.add_argument("--pass-rate", type=float, default=0.9, help="solve rate needed for longer puzzles")
     p.add_argument("--check-every", type=int, default=20)
     args = p.parse_args()
 
@@ -64,14 +72,28 @@ if __name__ == "__main__":
     torch.set_float32_matmul_precision("high")
     folder = Path("runs") / args.name
     folder.mkdir(parents=True, exist_ok=False)  # never overwrite an earlier run
-    pool = PuzzlePool("train", args.boards)
-    env = RicochetVecEnv(pool, args.envs, seed=args.seed, curriculum=not args.no_curriculum)
-    model = PPO(
+    pool = make_pool("train", args.boards, args.robots)
+    env = RicochetVecEnv(pool, args.envs, seed=args.seed, curriculum=not args.no_curriculum,
+                         pass_rate=args.pass_rate, start_level=args.start_level,
+                         favour_long=args.favour_long)
+    learning_rate = lambda left: args.lr * max(left, 0.05)
+    model = PPO.load(
+        args.resume, env=env, device="cuda", seed=args.seed, tensorboard_log=str(folder),
+        custom_objects=dict(learning_rate=learning_rate, lr_schedule=learning_rate, clip_range=0.2),
+    ) if args.resume else PPO(
         "MlpPolicy", env, seed=args.seed, device="cuda", tensorboard_log=str(folder),
         n_steps=32, batch_size=4096, n_epochs=4, gamma=0.97, gae_lambda=0.95,
-        learning_rate=lambda left: 5e-4 * max(left, 0.05), ent_coef=0.01, clip_range=0.2,
-        policy_kwargs=dict(features_extractor_class=BoardCNN, net_arch=[128], activation_fn=torch.nn.ReLU))
-    progress = Progress(folder, args.check_every)
+        learning_rate=learning_rate, ent_coef=0.01, clip_range=0.2,
+        policy_kwargs=dict(features_extractor_class=BoardCNN,
+                           features_extractor_kwargs=dict(channels=args.channels, blocks=args.blocks), net_arch=[128], activation_fn=torch.nn.ReLU))
+
+    def value_after_timeout(obs):
+        with torch.no_grad():
+            return model.gamma * model.policy.predict_values(torch.as_tensor(obs, device="cuda")).cpu().numpy()[:, 0]
+
+    env.value_after_timeout = value_after_timeout
+    torch.distributions.Distribution.set_default_validate_args(False)  # skips slow checks
+    progress = Progress(folder, args.check_every, args.robots)
     model.learn(int(args.steps), callback=progress)
     progress.check()
     model.save(folder / "final")

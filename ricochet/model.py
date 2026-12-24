@@ -25,4 +25,7 @@ class BoardCNN(BaseFeaturesExtractor):
             nn.LayerNorm(features_dim), nn.ReLU())  # without the norm, features can blow up and learning stops
 
     def forward(self, obs):
-        return self.net(obs)
+        # Half precision on the GPU makes training about twice as fast.
+        with torch.autocast("cuda", torch.bfloat16, enabled=obs.is_cuda):
+            features = self.net(obs)
+        return features.float()
