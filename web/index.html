@@ -150,7 +150,7 @@ const ROBOTS = [
 const art = r => `<g class="art" fill="${ROBOTS[r].color}" stroke="${ROBOTS[r].edge}" stroke-width="2" stroke-linejoin="round">${ROBOTS[r].shape}</g>`;
 const icon = r => `<svg viewBox="-18 -18 36 36" aria-hidden="true">${art(r)}</svg>`;
 const NOTES = {
-  look_ahead: "Imagines many ways to play and keeps the 16 it rates best.",
+  look_ahead: "Imagines many ways to play and keeps the 64 it rates best.",
   best_guess: "Plays the move it likes best, one at a time, for up to 20 moves.",
 };
 const $ = id => document.getElementById(id);

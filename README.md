@@ -57,6 +57,41 @@ got 30M more steps of plain PPO, which took at least as long:
 - It makes best-guess play worse: 87.6% of the natural mix solved, down from 94.9%. Use
   these agents with look-ahead.
 
+### A bigger network, or a wider search?
+
+A network of 2.0M weights instead of 0.3M (`--channels 128 --blocks 8`), with the same two
+training stages, plays much better when both keep 16 lines: 87.1% of 12-move puzzles in the
+fewest moves, against 62.6%. But each position takes it longer. The small network can use
+that time to keep more lines instead:
+
+| Network | Lines kept | 12 moves | Time | 14 moves | Time |
+|---|---|---|---|---|---|
+| Small | 16 | 64.3% | 11 ms | 46.1% | 15 ms |
+| Small | 64 | 84.9% | 32 ms | 71.7% | 41 ms |
+| Small | 128 | 91.3% | 58 ms | 83.9% | 72 ms |
+| Small | 256 | 95.3% | 89 ms | 89.3% | 117 ms |
+| Big | 16 | 86.3% | 41 ms | 70.2% | 57 ms |
+| Big | 32 | 92.3% | 64 ms | 78.3% | 93 ms |
+| Big | 64 | 96.8% | 114 ms | 85.7% | 151 ms |
+
+Shares are puzzles solved in the fewest moves. For the same time on a graphics card the two
+are about equal at 12 moves, and the small one is ahead at 14. On a processor the big network
+is 5.6 times slower per position, so there the small one should win clearly. Without
+looking ahead the big one is better: its best guess solves 96.8% of the natural mix.
+
+Small: average of two seeds. Big: one seed. 600 test puzzles of 12 moves and 406 of 14; time
+per puzzle on an RTX 5090, with many puzzles at once.
+
+Puzzles this long are rare, though. The fewest moves needed on 100,000 random boards:
+
+| Moves | 1-3 | 4-5 | 6-7 | 8-9 | 10-11 | 12-13 | 14 | 15 or more |
+|---|---|---|---|---|---|---|---|---|
+| Share | 13.6% | 23.5% | 31.0% | 20.7% | 8.0% | 2.4% | 0.4% | 0.5% |
+
+"15 or more" includes 33 boards with no solution within 31 moves. On the natural mix, 64
+lines instead of 16 raise the share solved in the fewest moves from 94.8% to about 98%
+(small network, both seeds; 5,000 puzzles with 16 lines, 2,000 with 64). The website keeps 64.
+
 ### A network that knows where slides end
 
 The plain CNN used on the small board learned slowly here. The full-size agent uses a
@@ -115,10 +150,12 @@ all inside one 0.9 MB file, which you can open directly or put on any web host:
 python web/standalone/build.py --model runs/four_search/final.zip    # writes web/standalone/ricochet.html
 ```
 
-It gave the same answer as the real agent on 359 of 360 test puzzles, a third of them needing
-11 moves or more. The one difference is likely from rounding the network's weights to save space.
-An answer typically took 0.3 seconds in Firefox with 8 background workers (i9-13900K), and
-0.2 to 2.3 seconds on 16 boards with one.
+It gave the same answer as the real agent on 120 of 120 test puzzles, a third of them needing
+11 moves or more. Its weights are rounded to save space, so a rare difference is possible.
+
+Both versions look ahead with 64 lines. In Firefox on an i9-13900K, 60 random boards took 0.6
+seconds each typically and 2.1 at most with 8 background workers. With only one, 16 boards took
+4.4 seconds typically and 15 at most, so expect a wait on a slow phone.
 
 ## Two robots
 

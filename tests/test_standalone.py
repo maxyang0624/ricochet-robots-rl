@@ -79,7 +79,7 @@ def run_in_browser(page, job):
         browser = subprocess.Popen(["firefox", "--headless", "--no-remote", "--profile", profile, f"http://127.0.0.1:{server.server_port}/"],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            assert finished.wait(240), "the browser did not finish"
+            assert finished.wait(600), "the browser did not finish"
         finally:
             browser.terminate()
             browser.wait()

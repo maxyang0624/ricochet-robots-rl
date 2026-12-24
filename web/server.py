@@ -24,7 +24,7 @@ from ricochet.game import OPPOSITE, deltas, make_game_boards, slide
 from ricochet.search import play_look_ahead
 
 PAGE = Path(__file__).with_name("index.html")
-N, CELLS, ROBOTS, LINES = 16, 256, 4, 16
+N, CELLS, ROBOTS, LINES = 16, 256, 4, 64
 MIDDLE = {119, 120, 135, 136}
 MAX_BODY = 8192
 BUSY_SECONDS = 15  # how long a request waits for its turn with the model

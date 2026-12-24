@@ -2,7 +2,7 @@
 // exact solver. The page still "asks the server", but its requests are answered here.
 // Background workers do the heavy part (engine.c), so the page stays responsive.
 {
-const N = 16, CELLS = 256, ACTIONS = 16, LINES = 16, MAX_MOVES = 20, STEP = [-N, N, -1, 1], OPPOSITE = [1, 0, 3, 2];
+const N = 16, CELLS = 256, ACTIONS = 16, LINES = 64, MAX_MOVES = 20, STEP = [-N, N, -1, 1], OPPOSITE = [1, 0, 3, 2];
 const MIDDLE = [119, 120, 135, 136];
 const range = n => Array.from({length: n}, (_, i) => i);
 
