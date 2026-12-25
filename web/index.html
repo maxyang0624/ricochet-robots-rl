@@ -99,8 +99,9 @@ td:last-child { text-align: right; white-space: nowrap; }
         <div id="picker" role="group" aria-label="Robot to move"></div>
         <div id="pad" role="group" aria-label="Slide the robot"></div>
       </div>
-      <div class="row">
-        <button id="undo">Undo</button><button id="reset">Reset</button><button id="new">New board</button>
+      <div class="row" style="display: grid; grid-template-columns: 1fr 1fr">
+        <button id="undo">Undo</button><button id="reset">Reset</button>
+        <button id="round">Next round</button><button id="new">New board</button>
       </div>
       <p class="soft" style="margin-top: 10px">Slide with the arrows, or press a ring on the board. Drag a robot or the star to set up your own puzzle.<span class="keys"> Keys: 1 to 4 pick a robot, arrows slide it, Shift + arrows move a piece by one cell.</span></p>
 
@@ -263,6 +264,13 @@ async function newBoard() {
     setUp(data.robots, data.target, "New board. Blue is ready to slide.");
   } catch (error) { if (error) say(error.message); }
   $("new").disabled = false;
+}
+
+function nextRound() { // as in the real game: the robots stay where they are, and the star moves to another corner
+  if (!walls) return;
+  const free = corners.filter(c => c !== target && !robots().includes(c));
+  selected = 0;
+  setUp(robots(), free[Math.floor(Math.random() * free.length)], "Next round. The robots stay where they stopped.");
 }
 
 function whyNot(piece, cell) { // why this piece cannot be put on this cell
@@ -514,6 +522,7 @@ document.addEventListener("keydown", e => {
 
 $("undo").onclick = undo;
 $("reset").onclick = reset;
+$("round").onclick = nextRound;
 $("new").onclick = newBoard;
 $("ask").onclick = ask;
 $("retry").onclick = () => walls ? lookUpLandings().catch(() => {}) : newBoard();

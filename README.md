@@ -130,6 +130,35 @@ comparison of board size.
 
 The timings are for the agents before search training. The network has the same size after it.
 
+### When does the agent beat the exact solver?
+
+When routes are long, and sooner with more robots. The network was trained with four robots,
+but it is not tied to that number, so it can play with five or six without more training.
+Typical (median) milliseconds per puzzle, 64 lines, on 40
+puzzles per cell (20 in the last one):
+
+| Fewest moves | 4 robots: solver | agent | 5 robots: solver | agent | 6 robots: solver | agent |
+|---|---|---|---|---|---|---|
+| Random boards | 0.3 | 23 | 0.5 | 25 | 1.2 | 32 |
+| 8 | 1.0 | 20 | 3.8 | 38 | 8.6 | 33 |
+| 10 | 4.4 | 27 | 28 | 49 | 52 | **45** |
+| 12 | 15 | 33 | 236 | **52** | 745 | **55** |
+| 13 to 16 | 58 | **39** | 558 | **65** | 1,186 | **65** |
+
+- **The answers are not always the shortest.** With five and six robots, both training
+  seeds solved at least 99.9% of 2,000 random boards, about 98% in the fewest moves. On the
+  12-move puzzles above it was 75% to 82% (one seed).
+- **Such puzzles are rare.** More robots make routes shorter, because there are more helpers:
+  6.4 moves on average with four, 6.2 with five and 5.9 with six. On random boards the solver
+  stays much faster.
+- **It needs a graphics card.** On 4 processor threads the agent took 2.7 seconds on a typical
+  board with six robots, so there the solver wins.
+- **The network's judgement matters.** Ranking the lines by a simple rule instead (how many
+  moves blue would need if it could stop anywhere), 64 lines solve 9% of the 12-move puzzles with
+  six robots, and 1,024 lines 47%. The network solves all of them with 64.
+
+Another user had 8 programs running during these timings.
+
 ## Play with it in a browser
 
 ![The website, after the agent answered](docs/website.png)
@@ -139,9 +168,10 @@ python web/server.py --model runs/four_search/final.zip    # then open http://12
 ```
 
 Drag the robots and the star, play by hand, or ask the agent for a solution and compare it
-with the shortest one. The page
-can only be opened on the machine it runs on (or through `ssh -L`). The agent only
-practised with targets in the 17 corners, and often fails when the star is elsewhere.
+with the shortest one. "Next round" works as in the real game: the robots stay where they
+stopped, and the star moves to another corner. The page can only be opened on the machine it
+runs on (or through `ssh -L`). The agent only practised with targets in the 17 corners, and
+often fails when the star is elsewhere.
 
 There is also a version that needs no server. The rules, the agent and the exact solver are
 all inside one 0.9 MB file, which you can open directly or put on any web host:
@@ -150,8 +180,8 @@ all inside one 0.9 MB file, which you can open directly or put on any web host:
 python web/standalone/build.py --model runs/four_search/final.zip    # writes web/standalone/ricochet.html
 ```
 
-It gave the same answer as the real agent on 120 of 120 test puzzles, a third of them needing
-11 moves or more. Its weights are rounded to save space, so a rare difference is possible.
+It gave the same answer as the real agent on 239 of 240 test puzzles, a third of them needing
+11 moves or more. Its weights are rounded to save space, which can explain a rare difference.
 
 Both versions look ahead with 64 lines. In Firefox on an i9-13900K, 60 random boards took 0.6
 seconds each typically and 2.1 at most with 8 background workers. With only one, 16 boards took
@@ -256,7 +286,7 @@ python -m ricochet.timing runs/four/best         # solver against agent, on an i
 |---|---|
 | `ricochet/game.py` | Rules: random walls and sliding |
 | `ricochet/solver.py` | Simple solver, used to check the fast ones |
-| `ricochet/fast_solver.c`, `.py` | Fast exact solver for up to four robots |
+| `ricochet/fast_solver.c`, `.py` | Fast exact solver for up to eight robots |
 | `ricochet/solver2.py` | Grades every two-robot position on the GPU |
 | `ricochet/puzzles.py` | Makes puzzles and sorts them by difficulty |
 | `ricochet/env.py` | The RL environment, with puzzles that get harder as the agent improves |

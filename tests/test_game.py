@@ -232,10 +232,11 @@ def test_fast_solver_matches_every_two_robot_grade():
 
 
 def test_fast_solver_matches_independent_search():
-    """Three and four robots, against the plain breadth-first search."""
+    """Three to six robots, against the plain breadth-first search."""
     rng, lengths = np.random.default_rng(11), []
     small, (big, corners) = make_walls(rng, 60, 6, corners=4, singles=2), make_game_boards(rng, 60)
-    for walls, n, robots, depth in ((small, 6, 3, 9), (small, 6, 4, 6), (big, 16, 3, 5), (big, 16, 4, 4)):
+    for walls, n, robots, depth in ((small, 6, 3, 9), (small, 6, 4, 6), (big, 16, 3, 5), (big, 16, 4, 4),
+                                    (small, 6, 5, 5), (small, 6, 6, 4), (big, 16, 6, 3)):
         cells = np.stack([rng.choice(n * n, robots + 1, replace=False) for _ in range(60)])
         target = corners[:, 0] if n == 16 else cells[:, -1]
         length, _, path = solve_many(walls, np.arange(60), cells[:, :-1], target, n, max_moves=depth)

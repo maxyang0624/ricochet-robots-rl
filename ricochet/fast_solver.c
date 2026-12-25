@@ -1,4 +1,5 @@
-/* Exact shortest solutions for up to 4 robots on boards up to 16x16.
+/* Exact shortest solutions on boards up to 16x16, for up to 4 robots, or 8 when built
+ * with -DWIDE. That needs twice the memory, because a position takes one byte per robot.
  *
  * A* search. The estimate for robot 0 is the number of moves it would need if it
  * could stop anywhere along a slide, which is never too high, so the first solution
@@ -13,12 +14,22 @@
 enum { UP, DOWN, LEFT, RIGHT };
 enum { MAX_PATH = 32, FAR = 100 };
 
-typedef struct { uint32_t key, parent; uint8_t g, action, used; } Entry;
-typedef struct { uint32_t *items; int size, room; } Bucket;
+#ifdef WIDE
+typedef uint64_t Key;
+enum { MOST = 8 };
+#define SPREAD 11400714819323198485u
+#else
+typedef uint32_t Key;
+enum { MOST = 4 };
+#define SPREAD 2654435769u
+#endif
+
+typedef struct { Key key, parent; uint8_t g, action, used; } Entry;
+typedef struct { Key *items; int size, room; } Bucket;
 typedef struct { Entry *table; int bits, count; Bucket bucket[2 * MAX_PATH]; } Memory;
 
-static Entry *find(Entry *table, int bits, uint32_t key) {
-    uint32_t mask = (1u << bits) - 1, i = (key * 2654435769u) >> (32 - bits);
+static Entry *find(Entry *table, int bits, Key key) {
+    uint32_t mask = (1u << bits) - 1, i = (Key)(key * SPREAD) >> (8 * sizeof(Key) - bits);
     while (table[i].used && table[i].key != key) i = (i + 1) & mask;
     return &table[i];
 }
@@ -32,24 +43,24 @@ static void grow(Memory *m) {
     m->bits++;
 }
 
-static void push(Bucket *b, uint32_t key) {
-    if (b->size == b->room) b->items = realloc(b->items, (b->room = b->room ? 2 * b->room : 256) * sizeof(uint32_t));
+static void push(Bucket *b, Key key) {
+    if (b->size == b->room) b->items = realloc(b->items, (b->room = b->room ? 2 * b->room : 256) * sizeof(Key));
     b->items[b->size++] = key;
 }
 
-static uint32_t pack(const uint8_t *cell, int robots) {
-    uint32_t key = cell[0];
-    uint8_t c[4];
+static Key pack(const uint8_t *cell, int robots) {
+    Key key = cell[0];
+    uint8_t c[MOST];
     for (int i = 1; i < robots; i++) { /* keep the blockers sorted */
         int j = i;
         for (; j > 1 && c[j - 1] > cell[i]; j--) c[j] = c[j - 1];
         c[j] = cell[i];
     }
-    for (int i = 1; i < robots; i++) key |= (uint32_t)c[i] << (8 * i);
+    for (int i = 1; i < robots; i++) key |= (Key)c[i] << (8 * i);
     return key;
 }
 
-static void unpack(uint32_t key, uint8_t *cell, int robots) {
+static void unpack(Key key, uint8_t *cell, int robots) {
     for (int i = 0; i < robots; i++) cell[i] = key >> (8 * i);
 }
 
@@ -70,7 +81,7 @@ static int slide(const uint8_t *end, const uint8_t *cell, int robots, int who, i
 static int solve(Memory *m, const uint8_t *walls, const uint8_t *start, int target, int robots, int movers, int n,
                  int max_moves, int max_positions, uint8_t *path, int *examined) {
     static const int step[4] = {0, 0, -1, 1};
-    uint8_t end[1024], cell[4], after[4];
+    uint8_t end[1024], cell[MOST], after[MOST];
     int need[256], queue[256], head = 0, tail = 0, cells = n * n;
     for (int c = 0; c < cells; c++) for (int d = 0; d < 4; d++) {
         int e = c, by = d == UP ? -n : d == DOWN ? n : step[d];
@@ -95,7 +106,7 @@ static int solve(Memory *m, const uint8_t *walls, const uint8_t *start, int targ
     m->count = 1;
     *examined = 0;
     if (need[start[0]] > max_moves) return -1;
-    uint32_t key = pack(start, robots);
+    Key key = pack(start, robots);
     *find(m->table, m->bits, key) = (Entry){key, key, 0, 0, 1};
     push(&m->bucket[need[start[0]]], key);
     for (int f = 0; f <= max_moves; f++) while (m->bucket[f].size) {
@@ -105,8 +116,8 @@ static int solve(Memory *m, const uint8_t *walls, const uint8_t *start, int targ
         if (at.g + need[cell[0]] != f) continue; /* a shorter way here was found later */
         ++*examined;
         if (cell[0] == target) {
-            uint32_t trail[MAX_PATH];
-            uint8_t action[MAX_PATH], real[4];
+            Key trail[MAX_PATH];
+            uint8_t action[MAX_PATH], real[MOST];
             for (int i = at.g; i > 0; i--) {
                 Entry *e = find(m->table, m->bits, key);
                 action[i - 1] = e->action;
@@ -125,11 +136,11 @@ static int solve(Memory *m, const uint8_t *walls, const uint8_t *start, int targ
         for (int who = 0; who < movers; who++) for (int d = 0; d < 4; d++) {
             int to = slide(end, cell, robots, who, d, n);
             if (to == cell[who]) continue;
-            memcpy(after, cell, 4);
+            memcpy(after, cell, MOST);
             after[who] = to;
             int g = at.g + 1, total = g + need[after[0]];
             if (total > max_moves) continue;
-            uint32_t next = pack(after, robots);
+            Key next = pack(after, robots);
             Entry *e = find(m->table, m->bits, next);
             if (e->used && e->g <= g) continue;
             if (!e->used) m->count++;
