@@ -1,5 +1,7 @@
 # Ricochet Robots RL
 
+**[Play it in your browser](https://claude.ai/artifact/FNXUYh61pyyPcDRaAq4Pgm)**, with nothing to install.
+
 An agent that learns the sliding puzzle from the board game Ricochet Robots.
 A robot slides until something stops it. The blue robot must stop exactly on the
 target, in as few moves as possible. The agent can also move the other robots, and
@@ -134,8 +136,7 @@ The timings are for the agents before search training. The network has the same 
 
 When routes are long, and sooner with more robots. The network was trained with four robots,
 but it is not tied to that number, so it can play with five or six without more training.
-Typical (median) milliseconds per puzzle, 64 lines, on 40
-puzzles per cell (20 in the last one):
+Typical (median) milliseconds per puzzle, 64 lines, on 40 puzzles per cell (20 in the last one):
 
 | Fewest moves | 4 robots: solver | agent | 5 robots: solver | agent | 6 robots: solver | agent |
 |---|---|---|---|---|---|---|
@@ -164,8 +165,11 @@ Another user had 8 programs running during these timings.
 ![The website, after the agent answered](docs/website.png)
 
 ```bash
-python web/server.py --model runs/four_search/final.zip    # then open http://127.0.0.1:8000
+python web/server.py    # then open http://127.0.0.1:8000
 ```
+
+This uses the trained four-robot agent in `models/four_robots.zip`, one of the two seeds
+scored above. Choose another with `--model`.
 
 Drag the robots and the star, play by hand, or ask the agent for a solution and compare it
 with the shortest one. "Next round" works as in the real game: the robots stay where they
@@ -177,7 +181,7 @@ There is also a version that needs no server. The rules, the agent and the exact
 all inside one 0.9 MB file, which you can open directly or put on any web host:
 
 ```bash
-python web/standalone/build.py --model runs/four_search/final.zip    # writes web/standalone/ricochet.html
+python web/standalone/build.py    # writes web/standalone/ricochet.html
 ```
 
 It gave the same answer as the real agent on 239 of 240 test puzzles, a third of them needing
@@ -294,6 +298,11 @@ python -m ricochet.timing runs/four/best         # solver against agent, on an i
 | `ricochet/search.py` | Looking ahead with a trained agent |
 | `ricochet/gpu_search.py` | Looking ahead on thousands of puzzles at once, for search training |
 | `web/server.py`, `web/index.html` | The website |
+| `models/four_robots.zip` | The trained four-robot agent |
 | `web/standalone/` | Builds the version of the website that needs no server |
 | `ricochet/evaluate.py` | Scores an agent |
 | `ricochet/timing.py` | Times the agent against the solver |
+
+## License
+
+MIT, see [LICENSE](LICENSE).

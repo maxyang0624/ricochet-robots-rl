@@ -232,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     p = argparse.ArgumentParser(description="Play Ricochet Robots with the trained agent in a browser.")
-    p.add_argument("--model", default=str(ROOT / "runs/az_seed0/final.zip"))
+    p.add_argument("--model", default=str(ROOT / "models/four_robots.zip"))
     p.add_argument("--port", type=int, default=8000, help="0 picks a free port")
     p.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     args = p.parse_args()

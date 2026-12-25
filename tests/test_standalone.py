@@ -20,7 +20,7 @@ from ricochet.fast_solver import solve_many
 from ricochet.game import make_game_boards
 from server import BITS, Agent, landings, read_robots, read_target, read_walls
 
-MODEL = ROOT / "runs/az_seed0/final.zip"
+MODEL = ROOT / "models/four_robots.zip"
 JOB = """
 <script>
 (async () => {

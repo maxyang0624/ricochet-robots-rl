@@ -135,7 +135,7 @@ def build(model, out):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--model", type=Path, default=ROOT / "runs/az_seed0/final.zip")
+    p.add_argument("--model", type=Path, default=ROOT / "models/four_robots.zip")
     p.add_argument("--out", type=Path, default=HERE / "ricochet.html")
     args = p.parse_args()
     build(args.model, args.out)
