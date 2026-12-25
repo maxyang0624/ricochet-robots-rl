@@ -30,18 +30,21 @@ def to_gpu(*arrays):
 class Exam:
     """Look-ahead results on validation boards."""
 
-    def __init__(self, robots, size, levels=(8, 10, 12, 14), count=500):
-        pool, rng = make_pool("validation", 100_000, robots, size), np.random.default_rng(0)
-        self.boards = Boards(pool.walls, size)
-        self.sets = {"mix": pool.sample(rng, 2 * count)}
-        self.sets.update({str(k): pool.sample_levels(rng, np.full(count, k)) for k in levels if k <= pool.max_level})
+    def __init__(self, robots, size, levels=(8, 10, 12, 14), count=500, anywhere=0.0):
+        self.sets = {}
+        for share in sorted({0.0, float(anywhere > 0)}):  # corners, then targets anywhere if those are practised
+            pool, rng = make_pool("validation", 100_000, robots, size, share), np.random.default_rng(0)
+            sets = {"mix": pool.sample(rng, 2 * count)}
+            sets.update({str(k): pool.sample_levels(rng, np.full(count, k)) for k in levels if k <= pool.max_level})
+            boards = Boards(pool.walls, size)
+            self.sets.update({"any " * (share > 0) + name: (boards, puzzles) for name, puzzles in sets.items()})
 
     def take(self, net, width=16):
         out = {}
-        for name, puzzles in self.sets.items():
+        for name, (boards, puzzles) in self.sets.items():
             board, robots, target, shortest = to_gpu(*puzzles)
-            used, _ = search(net, self.boards, board, robots, target, width)
-            guess = evaluate(net, self.boards, board, robots, target)
+            used, _ = search(net, boards, board, robots, target, width)
+            guess = evaluate(net, boards, board, robots, target)
             out[name] = ((used > 0).float().mean().item(), (used == shortest).float().mean().item(), guess.mean().item())
         return out
 
@@ -56,6 +59,7 @@ if __name__ == "__main__":
     p.add_argument("--random-lines", type=int, default=2, help="how many of those are kept by chance")
     p.add_argument("--puzzles", type=int, default=1024, help="puzzles searched in each round")
     p.add_argument("--boards", type=int, default=600_000)
+    p.add_argument("--anywhere", type=float, default=0, help="share of boards with the target in any cell, not a corner")
     p.add_argument("--memory", type=int, default=1_000_000, help="positions remembered from earlier rounds")
     p.add_argument("--batch", type=int, default=4096)
     p.add_argument("--lr", type=float, default=3e-4)
@@ -76,8 +80,8 @@ if __name__ == "__main__":
     # The searches use a slow-moving average of the student, which keeps the lessons steady.
     teacher = copy.deepcopy(student).requires_grad_(False)
     pairs = list(teacher.parameters()), list(student.parameters())
-    pool, rng = make_pool("train", args.boards, robots, size), np.random.default_rng(args.seed)
-    boards, exam = Boards(pool.walls, size, turned=True), Exam(robots, size)
+    pool, rng = make_pool("train", args.boards, robots, size, args.anywhere), np.random.default_rng(args.seed)
+    boards, exam = Boards(pool.walls, size, turned=True), Exam(robots, size, anywhere=args.anywhere)
     # Favour long puzzles, but not lengths with so few puzzles that they would be memorised.
     lengths = np.arange(1, pool.max_level + 1)
     chance = lengths * np.minimum(1, [len(pool.by_level[k]) * 8 / 50_000 for k in lengths])

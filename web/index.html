@@ -111,7 +111,6 @@ td:last-child { text-align: right; white-space: nowrap; }
           <button data-mode="look_ahead">Look ahead</button><button data-mode="best_guess">Best guess</button>
         </div>
         <p id="mode-note" class="soft"></p>
-        <p id="corner-note" class="note" hidden>The agent only practised with the star in one of this board's 17 corners. Anywhere else, it often fails.</p>
         <button id="ask" class="main">Find a solution</button>
         <div id="answer" hidden>
           <table>
@@ -426,7 +425,6 @@ function draw() {
   document.querySelectorAll("#pad button").forEach(b => { b.disabled = solved(); b.setAttribute("aria-label", `Slide ${ROBOTS[selected].name.toLowerCase()} ${DIRS[b.dataset.dir]}`); });
   document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === mode));
   $("mode-note").textContent = NOTES[mode];
-  $("corner-note").hidden = corners.includes(target);
   $("undo").disabled = $("reset").disabled = path.length < 2;
   $("ask").setAttribute("aria-disabled", !!asking);
   $("ask").textContent = asking ? "Thinking..." : "Find a solution";

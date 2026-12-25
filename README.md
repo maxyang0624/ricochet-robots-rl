@@ -59,6 +59,33 @@ got 30M more steps of plain PPO, which took at least as long:
 - It makes best-guess play worse: 87.6% of the natural mix solved, down from 94.9%. Use
   these agents with look-ahead.
 
+### Targets anywhere
+
+In the real game the target is always in one of the 17 corners, and the agents above only
+practised that. With the target in a random cell they often failed. So both seeds got 50M more
+positions of search training, with half of the targets in any cell. Before / after, keeping 64
+lines, average of the two seeds:
+
+| Puzzles | Solved | Solved in the fewest moves |
+|---|---|---|
+| Anywhere, natural mix | 66.0% / **100.0%** | 49.5% / **94.5%** |
+| Anywhere, 8 moves | 71.3% / **100.0%** | 55.2% / **97.4%** |
+| Anywhere, 12 moves | 38.3% / **100.0%** | 14.5% / **87.4%** |
+| Anywhere, 14 moves | 24.4% / **99.0%** | 6.7% / **76.2%** |
+| Anywhere, five robots | 63.1% / **100.0%** | 48.1% / **94.5%** |
+| Anywhere, six robots | 62.6% / **99.9%** | 49.6% / **95.4%** |
+| Corners, natural mix | 100.0% / 100.0% | 98.3% / 98.5% |
+| Corners, 12 moves | 100.0% / 99.9% | 84.0% / 86.2% |
+| Corners, 14 moves | 100.0% / 99.5% | 73.0% / 74.3% |
+
+Unseen boards: 5,000 puzzles per seed in the four-robot mixes, 600 for each length and 2,000
+with five or six robots, which the agents never practised with. Only puzzles that can be solved
+in 14 moves or fewer count. With the target anywhere that is 90% of boards with four robots, 88%
+with five and 80% with six; on the rest it is further away or cannot be reached.
+
+`models/four_robots.zip` is the first of these two seeds. The other tables in this section are
+for the agents before this step.
+
 ### A bigger network, or a wider search?
 
 A network of 2.0M weights instead of 0.3M (`--channels 128 --blocks 8`), with the same two
@@ -132,7 +159,7 @@ comparison of board size.
 
 The timings are for the agents before search training. The network has the same size after it.
 
-### When does the agent beat the exact solver?
+### When does the agent beat our exact solver?
 
 When routes are long, and sooner with more robots. The network was trained with four robots,
 but it is not tied to that number, so it can play with five or six without more training.
@@ -146,6 +173,11 @@ Typical (median) milliseconds per puzzle, 64 lines, on 40 puzzles per cell (20 i
 | 12 | 15 | 33 | 236 | **52** | 745 | **55** |
 | 13 to 16 | 58 | **39** | 558 | **65** | 1,186 | **65** |
 
+- **Faster exact solvers exist.** On the same processor core, on 30 four-robot puzzles of 12
+  moves, [fogleman's](https://github.com/fogleman/Ricochet) took 11 ms on average and ours 16.
+  On 30 five-robot ones, [Kevin Cox's](https://ricochetrobots.kevincox.ca) took 56 ms and ours
+  172. So against the best solver we tried, the agent is only about level at 12 moves with five
+  robots. We did not race the solvers with six.
 - **The answers are not always the shortest.** With five and six robots, both training
   seeds solved at least 99.9% of 2,000 random boards, about 98% in the fewest moves. On the
   12-move puzzles above it was 75% to 82% (one seed).
@@ -168,14 +200,13 @@ Another user had 8 programs running during these timings.
 python web/server.py    # then open http://127.0.0.1:8000
 ```
 
-This uses the trained four-robot agent in `models/four_robots.zip`, one of the two seeds
-scored above. Choose another with `--model`.
+This uses the trained four-robot agent in `models/four_robots.zip`, which practised with
+targets in corners and anywhere. Choose another with `--model`.
 
 Drag the robots and the star, play by hand, or ask the agent for a solution and compare it
 with the shortest one. "Next round" works as in the real game: the robots stay where they
 stopped, and the star moves to another corner. The page can only be opened on the machine it
-runs on (or through `ssh -L`). The agent only practised with targets in the 17 corners, and
-often fails when the star is elsewhere.
+runs on (or through `ssh -L`).
 
 There is also a version that needs no server. The rules, the agent and the exact solver are
 all inside one 0.9 MB file, which you can open directly or put on any web host:
@@ -184,8 +215,8 @@ all inside one 0.9 MB file, which you can open directly or put on any web host:
 python web/standalone/build.py    # writes web/standalone/ricochet.html
 ```
 
-It gave the same answer as the real agent on 239 of 240 test puzzles, a third of them needing
-11 moves or more. Its weights are rounded to save space, which can explain a rare difference.
+It gave the same answer as the real agent on 238 of 240 test puzzles, a third of them needing
+11 moves or more, and about half with the star placed anywhere. Its weights are rounded to save space, which can explain a rare difference.
 
 Both versions look ahead with 64 lines. In Firefox on an i9-13900K, 60 random boards took 0.6
 seconds each typically and 2.1 at most with 8 background workers. With only one, 16 boards took
@@ -280,7 +311,8 @@ python render.py runs/two_long/best.zip --look-ahead 16    # animate agent vs pe
 python train.py --name four --size 16 --robots 4 --network slide --boards 600000 \
     --steps 50e6 --pass-rate 0.7 --favour-long
 python train_search.py --name four_search --resume runs/four/best.zip    # then learn from look-ahead
-python -m ricochet.evaluate runs/four_search/final --count 2000
+python train_search.py --name four_anywhere --resume runs/four_search/final.zip --anywhere 0.5    # with targets in any cell too
+python -m ricochet.evaluate runs/four_anywhere/final --count 2000    # add --anywhere 1 for targets in any cell
 python -m ricochet.timing runs/four/best         # solver against agent, on an idle machine
 ```
 

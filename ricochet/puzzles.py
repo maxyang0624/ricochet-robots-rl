@@ -17,9 +17,10 @@ from .solver import UNREACHABLE, distances, slide_table
 SEEDS = {"train": 1, "validation": 2, "test": 3}
 
 
-def make_pool(split, boards, robots, size=8):
+def make_pool(split, boards, robots, size=8, anywhere=0.0):
     if size == 16:
-        return GamePool(split, boards, robots)
+        return GamePool(split, boards, robots, anywhere=anywhere)
+    assert not anywhere, "only the full-size game has a choice of targets"
     return {1: PuzzlePool, 2: TwoRobotPool}[robots](split, boards)
 
 
@@ -146,17 +147,20 @@ class GamePool:
     than `longest` moves are left out; `kept` is the share that remains. For training,
     every position along each solution is used as well: its distance is known for free.
 
+    `anywhere` is the share of boards whose target can be any cell instead of a corner.
+
     Finished pools are saved in cache/, because big ones take minutes to make."""
     n = 16
 
-    def __init__(self, split, boards, robots, min_per_level=300, longest=14):
+    def __init__(self, split, boards, robots, min_per_level=300, longest=14, anywhere=0.0):
         self.robots = robots
         here = Path(__file__).parent
         code = b"".join((here / name).read_bytes() for name in ("game.py", "puzzles.py", "fast_solver.c"))
-        name = f"{split}_{boards}_{robots}_{longest}_{hashlib.sha1(code).hexdigest()[:10]}.npz"
+        extra = f"_any{anywhere:g}" if anywhere else ""
+        name = f"{split}_{boards}_{robots}_{longest}{extra}_{hashlib.sha1(code).hexdigest()[:10]}.npz"
         saved = here.parent / "cache" / name
         if not saved.exists():
-            walls, starts, steps = self._make(split, boards, robots, longest)
+            walls, starts, steps = self._make(split, boards, robots, longest, anywhere)
             saved.parent.mkdir(exist_ok=True)
             temporary = saved.with_suffix(f".{os.getpid()}")
             with open(temporary, "wb") as file:
@@ -175,9 +179,10 @@ class GamePool:
             self.by_level[k] = found
         self.max_level = len(self.by_level)
 
-    def _make(self, split, boards, robots, longest, chunk=50_000):
+    def _make(self, split, boards, robots, longest, anywhere=0.0, chunk=50_000):
         rng = np.random.default_rng(SEEDS[split])
         block = np.array([119, 120, 135, 136])  # the closed 2x2 middle
+        outside = np.setdiff1d(np.arange(256), block)
         all_walls = np.empty((boards, 256, 4), dtype=bool)
         starts, steps = [], []  # rows of (board, robots..., target, shortest solution, 1 if a blocker has to move)
         for first in range(0, boards, chunk):
@@ -186,6 +191,8 @@ class GamePool:
             all_walls[first:first + count] = walls
             board = np.arange(count)
             target = corners[board, rng.integers(17, size=count)]
+            if anywhere:
+                target = np.where(rng.random(count) < anywhere, rng.choice(outside, size=count), target)
             cells = rng.integers(256, size=(count, robots))
             while True:  # redraw robots that share a cell, or sit on the target or in the middle
                 taken = np.sort(np.column_stack([cells, target]), 1)
@@ -193,7 +200,9 @@ class GamePool:
                 if not bad.any():
                     break
                 cells[bad] = rng.integers(256, size=(bad.sum(), robots))
-            length, _, path = solve_many(walls, board, cells, target, self.n, max_moves=longest)
+            # Many targets outside corners are out of reach. Proving that is slow, so training skips the slowest puzzles.
+            limit = 1_000_000 if anywhere and split == "train" else 3_000_000
+            length, _, path = solve_many(walls, board, cells, target, self.n, max_moves=longest, max_positions=limit)
             alone = solve_many(walls, board, cells, target, self.n, max_moves=31, movers=1)[0]
             good = np.flatnonzero(length > 0)
             rows = np.column_stack([good + first, cells[good], target[good], length[good], alone[good] < 0])

@@ -82,6 +82,7 @@ if __name__ == "__main__":
     parser.add_argument("--robots", type=int, default=1, help="only needed without a model")
     parser.add_argument("--size", type=int, default=8, choices=[8, 16], help="only needed without a model")
     parser.add_argument("--look-ahead", type=int, default=16, help="lines of play to keep when looking ahead")
+    parser.add_argument("--anywhere", type=float, default=0, help="share of boards with the target in any cell, not a corner")
     parser.add_argument("--count", type=int, default=10_000, help="puzzles in each mix; a fifth as many for each length")
     args = parser.parse_args()
     robots, size, policies = args.robots, args.size, {}
@@ -92,4 +93,4 @@ if __name__ == "__main__":
         policies["agent (sampled)"] = model_policy(model, deterministic=False)
         policies[f"agent (looks ahead, {args.look_ahead})"] = LookAhead(model, args.look_ahead)
     policies = {"random": random_policy(robots), **policies}
-    report(policies, make_pool(args.split, 20_000 if size == 8 else 100_000, robots, size), args.count, args.count // 5)
+    report(policies, make_pool(args.split, 20_000 if size == 8 else 100_000, robots, size, args.anywhere), args.count, args.count // 5)

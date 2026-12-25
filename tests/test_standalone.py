@@ -37,10 +37,10 @@ JOB = """
 
 
 def make_puzzles(rng, easy, hard):
-    """Random puzzles, then ones that need 11 moves or more."""
+    """Random puzzles, then ones that need 11 moves or more. Every other star is in a corner, the rest anywhere."""
     walls, corners = make_game_boards(rng, 5000)
-    target = corners[:, 0]
     free = [c for c in range(256) if c not in (119, 120, 135, 136)]
+    target = np.where(np.arange(5000) % 2, rng.choice(free, 5000), corners[:, 0])
     robots = np.array([rng.choice([c for c in free if c != t], 4, replace=False) for t in target])
     length = solve_many(walls, np.arange(5000), robots, target, 16, threads=4)[0]
     chosen = [*range(easy), *np.flatnonzero(length[easy:] >= 11)[:hard] + easy]
